@@ -43,9 +43,25 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
+          $ErrorActionPreference = "Stop"
           npm ci
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/prepare-ui-bundle.mjs --write-base-hash
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tag = "${{ github.ref_name }}"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes-file ../RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release edit $tag --title $tag --notes-file ../RELEASE_NOTES.md
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
           npx electron-builder --win nsis --publish always
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node scripts/prepare-ui-bundle.mjs --package-bundle
-          gh release upload "${{ github.ref_name }}" release/ui-bundle.zip release/ui-bundle.json --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $tag release/ui-bundle.zip release/ui-bundle.json --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
