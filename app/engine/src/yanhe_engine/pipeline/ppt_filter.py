@@ -1,0 +1,413 @@
+"""Non-PPT frame filtering (C02) and global revisit deduplication (C03)."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable
+
+import cv2
+import imagehash
+import numpy as np
+from PIL import Image
+
+_EXPLORER_OR_DESKTOP_PATTERNS = [
+    re.compile(r"(此电脑|回收站|控制面板|任务管理器|资源管理器|修改日期|创建日期|文件大小|文件夹|重新启动即可更新)"),
+    re.compile(r"\b(?:Users|Administrator|Desktop|Program Files|AppData)\b"),
+    re.compile(r"\b\d+(?:\.\d+)?\s*(?:KB|MB|GB)\b", re.IGNORECASE),
+    re.compile(r"[A-Za-z]:\\[^\s]+"),
+    re.compile(r"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}\b"),
+    re.compile(r"(?:Adobe\s*Acrobat|Microsoft\s*Edge|Google\s*Chrome|WPS\s*Office|微信|QQ)\b", re.IGNORECASE),
+]
+
+_NO_SIGNAL_PATTERNS = [
+    re.compile(r"\bno\s*signal\b", re.IGNORECASE),
+    re.compile(r"(?:无信号|信号丢失|输入不支持|input\s*not\s*supported|check\s*signal\s*cable|hdmi\s*\d*\s*no\s*signal)", re.IGNORECASE),
+    re.compile(r"(?:正在关机|正在重启|请勿关闭计算机|shutting\s*down)", re.IGNORECASE),
+]
+
+
+@dataclass
+class FrameEvaluation:
+    is_ppt: bool
+    reason: str
+    score: float
+    phash: str
+    normalized_text: str
+
+
+@dataclass
+class SlideSegment:
+    start_sec: float
+    end_sec: float
+
+
+@dataclass
+class CanonicalSlide:
+    slide_id: str
+    image_path: Path
+    phash: str
+    ocr_text: str
+    normalized_tokens: set[str]
+    segments: list[SlideSegment] = field(default_factory=list)
+
+
+_PPT_CHROME_NOISE_RE = re.compile(
+    r"^(?:.*PowerPoint\s*Preview.*|.*WPS\s*演示.*|搜索|登录|文件|开始|插入|绘图|设计|切换|动画|幻灯片放映|审阅|视图|帮助|绘图设计切换|^[A-Za-z]{1,2})$",
+    re.IGNORECASE,
+)
+
+
+def clean_ppt_ocr_text(text: str) -> str:
+    """Strip Office/WPS window chrome and single-char UI artifacts from OCR text."""
+    kept: list[str] = []
+    for raw in (text or "").splitlines():
+        ln = raw.strip()
+        if not ln or _PPT_CHROME_NOISE_RE.match(ln):
+            continue
+        kept.append(ln)
+    return "\n".join(kept)
+
+
+def normalize_ocr_tokens(text: str) -> set[str]:
+    """Normalize OCR text into comparable tokens for Jaccard matching."""
+    cleaned = re.sub(r"[^\w\u4e00-\u9fff]+", " ", text.lower())
+    return {tok for tok in cleaned.split() if len(tok) >= 2}
+
+
+def jaccard_similarity(a: set[str], b: set[str]) -> float:
+    if not a and not b:
+        return 1.0
+    if not a or not b:
+        return 0.0
+    return len(a & b) / len(a | b)
+
+
+def crop_black_borders(
+    bgr: np.ndarray,
+    *,
+    threshold: int = 18,
+    min_content_ratio: float = 0.52,
+) -> np.ndarray:
+    """Automatically crop black letterbox/pillarbox borders from a PPT frame."""
+    if bgr is None or bgr.size == 0:
+        return bgr
+    h, w = bgr.shape[:2]
+    if h < 120 or w < 160:
+        return bgr
+
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    row_active = np.percentile(gray, 92, axis=1) > threshold
+    col_active = np.percentile(gray, 92, axis=0) > threshold
+
+    ys = np.where(row_active)[0]
+    xs = np.where(col_active)[0]
+    if ys.size == 0 or xs.size == 0:
+        return bgr
+
+    y1, y2 = int(ys[0]), int(ys[-1]) + 1
+    x1, x2 = int(xs[0]), int(xs[-1]) + 1
+
+    if (y2 - y1) < h * min_content_ratio or (x2 - x1) < w * min_content_ratio:
+        return bgr
+    if y1 < 6 and (h - y2) < 6 and x1 < 6 and (w - x2) < 6:
+        return bgr
+    return bgr[y1:y2, x1:x2]
+
+
+def _has_windows_taskbar(bgr: np.ndarray) -> bool:
+    """Detect a typical Windows taskbar strip along the bottom ~5% of the screen."""
+    h, w = bgr.shape[:2]
+    if h < 200 or w < 300:
+        return False
+    strip = bgr[int(h * 0.945) :, :]
+    gray = cv2.cvtColor(strip, cv2.COLOR_BGR2GRAY)
+    # Taskbar usually has very low vertical variance in background + sharp small icons
+    row_medians = np.median(gray, axis=1)
+    uniformity = float(np.std(row_medians))
+    # Also check if bottom strip is distinctly darker/flatter than the main canvas above it
+    above = cv2.cvtColor(bgr[int(h * 0.85) : int(h * 0.93), :], cv2.COLOR_BGR2GRAY)
+    brightness_gap = abs(float(np.mean(above)) - float(np.mean(gray)))
+    return uniformity < 8.0 and brightness_gap > 25.0
+
+
+def compute_color_entropy(bgr: np.ndarray) -> float:
+    """Measure visual complexity via grayscale Shannon entropy (slides < ~5.8, natural video >= ~6.4)."""
+    if bgr is None or bgr.size == 0:
+        return 0.0
+    small = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (160, 90))
+    hist = cv2.calcHist([small], [0], None, [256], [0, 256]).flatten()
+    total = float(hist.sum())
+    if total <= 0:
+        return 0.0
+    probs = hist / total
+    probs = probs[probs > 0]
+    return float(-np.sum(probs * np.log2(probs)))
+
+
+def is_visually_non_ppt(bgr: np.ndarray) -> tuple[bool, str]:
+    """Fast pre-OCR OpenCV filter for black/solid frames, No Signal screens, and sparse desktops."""
+    if bgr is None or bgr.size == 0:
+        return True, "empty_frame"
+
+    gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
+    std_dev = float(np.std(gray))
+    if std_dev < 6.5:
+        return True, "blank_or_solid_frame"
+
+    if float(np.mean(gray < 20)) >= 0.92:
+        return True, "near_black_frame"
+
+    small = cv2.resize(gray, (160, 90))
+    hist = cv2.calcHist([small], [0], None, [16], [0, 256]).flatten()
+    bg_ratio = float(hist.max()) / float(small.size)
+    if bg_ratio >= 0.94 and std_dev < 18.0:
+        return True, "dominant_solid_bg"
+
+    edges = cv2.Canny(small, 60, 150)
+    edge_density = float(np.count_nonzero(edges)) / float(edges.size)
+    median_luma = float(np.median(small))
+    mean_b, mean_g, mean_r = [float(x) for x in cv2.mean(bgr)[:3]]
+    is_blue_screen = (mean_b - max(mean_g, mean_r)) > 35.0
+
+    # No Signal / projector-off screens: dark or blue uniform background with tiny isolated text box
+    if bg_ratio >= 0.80 and edge_density < 0.022 and (median_luma < 85.0 or is_blue_screen):
+        return True, "no_signal_screen"
+
+    # Sparse Windows desktop with bottom taskbar and low central text density
+    if _has_windows_taskbar(bgr):
+        center_edges = edges[10:75, 25:145]
+        center_density = float(np.count_nonzero(center_edges)) / float(max(1, center_edges.size))
+        if center_density < 0.028:
+            return True, "windows_desktop_visual"
+
+    return False, "visual_ok"
+
+
+def evaluate_frame_is_ppt(
+    bgr: np.ndarray,
+    ocr_text: str,
+    *,
+    enable_filter: bool = True,
+    phash_str: str | None = None,
+) -> FrameEvaluation:
+    """Determine deterministically (A04) whether a video frame is an actual PPT slide."""
+    if phash_str is None:
+        pil_img = Image.fromarray(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB))
+        phash_str = str(imagehash.phash(pil_img))
+    tokens = normalize_ocr_tokens(ocr_text)
+    norm_text = " ".join(sorted(tokens))
+
+    if not enable_filter:
+        return FrameEvaluation(True, "filter_disabled", 1.0, phash_str, norm_text)
+
+    # 1. Fast OpenCV visual pre-check (blank, black, No Signal, sparse desktop)
+    vis_bad, vis_reason = is_visually_non_ppt(bgr)
+    if vis_bad:
+        return FrameEvaluation(False, vis_reason, 0.05, phash_str, norm_text)
+
+    # 2. OCR pattern match for No Signal / Shutdown screens
+    for pattern in _NO_SIGNAL_PATTERNS:
+        if pattern.search(ocr_text or ""):
+            return FrameEvaluation(False, "no_signal_ocr", 0.08, phash_str, norm_text)
+
+    # 3. OCR pattern match for Windows Explorer / Desktop / File list / Browser chrome
+    hits = 0
+    for pattern in _EXPLORER_OR_DESKTOP_PATTERNS:
+        hits += len(pattern.findall(ocr_text))
+    if hits >= 2:
+        return FrameEvaluation(False, "desktop_or_explorer_ocr", 0.15, phash_str, norm_text)
+
+    # 4. Windows taskbar heuristic combined with any desktop/app chrome hit or sparse OCR
+    if _has_windows_taskbar(bgr) and (hits >= 1 or len(tokens) < 4):
+        return FrameEvaluation(False, "windows_taskbar_detected", 0.2, phash_str, norm_text)
+
+    # 5. Embedded or full-screen video playback frame: high natural color entropy with almost no slide text
+    if len(tokens) < 4 and compute_color_entropy(bgr) >= 6.4:
+        return FrameEvaluation(False, "video_playback_frame", 0.12, phash_str, norm_text)
+
+    return FrameEvaluation(True, "valid_ppt", 0.95, phash_str, norm_text)
+
+
+class GlobalSlideDeduplicator:
+    """Prevents duplicate slides when teachers switch back and forth (C03)."""
+
+    def __init__(
+        self,
+        *,
+        phash_threshold: int = 8,
+        text_jaccard_threshold: float = 0.72,
+    ) -> None:
+        self.phash_threshold = phash_threshold
+        self.text_jaccard_threshold = text_jaccard_threshold
+        self.slides: list[CanonicalSlide] = []
+
+    def match_existing(self, phash_str: str, ocr_text: str) -> CanonicalSlide | None:
+        target_hash = imagehash.hex_to_hash(phash_str)
+        target_tokens = normalize_ocr_tokens(ocr_text)
+
+        best_slide: CanonicalSlide | None = None
+        best_dist = 999
+        for slide in self.slides:
+            dist = target_hash - imagehash.hex_to_hash(slide.phash)
+            if dist <= self.phash_threshold:
+                if dist < best_dist:
+                    best_dist = dist
+                    best_slide = slide
+                continue
+            if len(target_tokens) >= 5 and len(slide.normalized_tokens) >= 5:
+                sim = jaccard_similarity(target_tokens, slide.normalized_tokens)
+                if sim >= 0.85 and len(target_tokens) >= 6 and len(slide.normalized_tokens) >= 6:
+                    best_slide = slide
+                    best_dist = dist
+                elif sim >= self.text_jaccard_threshold and dist <= self.phash_threshold + 6:
+                    best_slide = slide
+                    best_dist = dist
+        return best_slide
+
+    def register_observation(
+        self,
+        *,
+        phash_str: str,
+        ocr_text: str,
+        image_path: Path,
+        start_sec: float,
+        end_sec: float,
+    ) -> tuple[CanonicalSlide, bool]:
+        """Register a valid PPT observation; returns (slide, is_new)."""
+        existing = self.match_existing(phash_str, ocr_text)
+        if existing is not None:
+            if existing.segments and abs(existing.segments[-1].end_sec - start_sec) <= 2.0:
+                existing.segments[-1].end_sec = max(existing.segments[-1].end_sec, end_sec)
+            else:
+                existing.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+            return existing, False
+
+        slide_id = f"slide_{len(self.slides) + 1:03d}"
+        new_slide = CanonicalSlide(
+            slide_id=slide_id,
+            image_path=image_path,
+            phash=phash_str,
+            ocr_text=ocr_text,
+            normalized_tokens=normalize_ocr_tokens(ocr_text),
+            segments=[SlideSegment(start_sec=start_sec, end_sec=end_sec)],
+        )
+        self.slides.append(new_slide)
+        return new_slide, True
+
+    def prune_transient_slides(self, min_duration_sec: float = 1.2) -> int:
+        """Remove short-lived blank/transition flash slides while keeping text-bearing slides."""
+        if len(self.slides) <= 1:
+            return 0
+        kept: list[CanonicalSlide] = []
+        removed: list[CanonicalSlide] = []
+        for slide in self.slides:
+            total_dur = sum(max(0.0, seg.end_sec - seg.start_sec) for seg in slide.segments)
+            if total_dur >= min_duration_sec or len(slide.normalized_tokens) >= 4:
+                kept.append(slide)
+            else:
+                removed.append(slide)
+        if not kept or not removed:
+            return 0
+
+        for slide in removed:
+            try:
+                if slide.image_path.exists():
+                    slide.image_path.unlink()
+            except Exception:
+                pass
+
+        for idx, slide in enumerate(kept, start=1):
+            new_id = f"slide_{idx:03d}"
+            new_path = slide.image_path.parent / f"{new_id}.png"
+            if slide.image_path != new_path and slide.image_path.exists():
+                try:
+                    slide.image_path.replace(new_path)
+                except Exception:
+                    new_path = slide.image_path
+            slide.slide_id = new_id
+            slide.image_path = new_path
+
+        self.slides = kept
+        return len(removed)
+
+
+_HOTWORD_STOPLIST = {
+    "文件", "桌面", "此电脑", "回收站", "重新启动", "即可更新", "重新启动即可更新",
+    "北京理工大学", "理学院", "数学系", "学院", "大学", "本科生", "课程",
+    "第一章", "第二章", "第三章", "第四章", "第五章", "第六章",
+    "第一节", "第二节", "第三节", "第四节", "引理", "定理", "推论", "证明", "例题", "习题", "思考",
+    "例如", "因此", "所以", "由此", "其中", "那么", "如果", "满足", "任意", "有限次", "一个", "两个",
+    "users", "administrator", "desktop", "windows", "explorer", "adobe", "pdf", "ppt", "pptx",
+    "docx", "exe", "edu", "bit", "beijinginstitute", "oftechnology", "cramer",
+    "beijing", "institute", "technology", "编辑", "视图", "窗口", "帮助", "登录", "工具", "注释",
+    "可以", "需要", "使用", "通过", "进行", "分析", "方法", "问题", "结果", "过程",
+    "概念", "定义", "性质", "公式", "计算", "得到", "因为", "如下", "如图", "所示",
+    "下面", "我们", "你们", "大家", "什么", "怎么", "为什么", "已经", "没有", "不是",
+}
+
+_TERM_SUFFIX_RE = re.compile(
+    r"(?:式|阵|量|组|换|性|率|值|度|理|则|法|积|和|差|商|根|解|域|核|秩|维|空间|方程|函数|矩阵|向量|变换|积分|导数|极限|分布|概率|算法|结构|系统|模型)$"
+)
+
+
+def extract_slide_terms(ocr_text: str, *, max_terms: int = 24) -> list[str]:
+    """Extract per-slide domain terms (2-8 char Chinese & 3-24 char English) for time-aligned matching."""
+    cleaned = clean_ppt_ocr_text(ocr_text or "")
+    if not cleaned:
+        return []
+    scores: dict[str, float] = {}
+    chunks = re.split(
+        r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=*·•]+|[的了和与为中是在对把将由从则若]+",
+        cleaned,
+    )
+    for raw in chunks:
+        tok = raw.strip(".-_ ")
+        if not tok:
+            continue
+        low = tok.lower()
+        if low in _HOTWORD_STOPLIST:
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_\-]{1,5}", tok) and any(ch.isdigit() for ch in tok):
+            continue
+        if re.fullmatch(r"\d+(?:\.\d+)?(?:kb|mb|gb)?", low):
+            continue
+        is_cn = bool(re.fullmatch(r"[\u4e00-\u9fff]{2,8}", tok))
+        is_en = bool(re.fullmatch(r"[A-Za-z][A-Za-z0-9\-]{2,23}", tok))
+        if not (is_cn or is_en):
+            continue
+        bonus = 2.5 if (is_cn and _TERM_SUFFIX_RE.search(tok)) else (1.5 if len(tok) >= 3 else 1.0)
+        scores[tok] = scores.get(tok, 0.0) + bonus
+
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], -len(kv[0])))
+    return [term for term, _ in ranked[:max_terms]]
+
+
+def filter_clean_hotwords(ocr_texts: Iterable[str], max_terms: int = 20) -> list[str]:
+    """Extract concise academic terms from active PPT OCR, dropping system/UI/sentence noise."""
+    scores: dict[str, float] = {}
+    for text in ocr_texts:
+        # Split on punctuation and common Chinese function particles to isolate noun phrases
+        chunks = re.split(r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=]+|[的了和与为中是在对把将由从则若]+", text)
+        for raw in chunks:
+            tok = raw.strip(".-_ ")
+            if not tok:
+                continue
+            low = tok.lower()
+            if low in _HOTWORD_STOPLIST:
+                continue
+            # Filter pure numbers, short codes like C2-3 / ba1 / b2a2, or overly long fragments
+            if re.fullmatch(r"[A-Za-z0-9_\-]{1,5}", tok) and any(ch.isdigit() for ch in tok):
+                continue
+            if re.fullmatch(r"\d+(?:\.\d+)?(?:kb|mb|gb)?", low):
+                continue
+            is_cn = bool(re.fullmatch(r"[\u4e00-\u9fff]{2,7}", tok))
+            is_en = bool(re.fullmatch(r"[A-Za-z][A-Za-z\-]{3,18}", tok))
+            if not (is_cn or is_en):
+                continue
+            bonus = 2.5 if (is_cn and _TERM_SUFFIX_RE.search(tok)) else 1.0
+            scores[tok] = scores.get(tok, 0.0) + bonus
+
+    ranked = sorted(scores.items(), key=lambda kv: (-kv[1], len(kv[0])))
+    return [term for term, _ in ranked[:max_terms]]

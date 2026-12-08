@@ -1,0 +1,12 @@
+{
+  "id": "knowledge-graph",
+  "name": "跨课程概念知识图谱",
+  "version": "0.1.0",
+  "category": "knowledge",
+  "description": "在检索弹窗中启用跨课程概念关联图谱视图；高频刚需「全库逐字稿毫秒检索」永久内置。",
+  "entrypoint": "yanhe_engine.plugins.knowledge_graph:KnowledgeGraphPlugin",
+  "installed": true,
+  "enabled": true,
+  "optional": true,
+  "dependencies": []
+}

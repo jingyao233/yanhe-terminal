@@ -1,0 +1,12 @@
+{
+  "id": "rich-notes",
+  "name": "3D 模型 / 图表 / 白板富媒体包",
+  "version": "0.1.0",
+  "category": "notes",
+  "description": "在工作台笔记区启用 3D 交互模型、ECharts 图表、Mermaid 流程图与手绘白板；基础双栏与 KaTeX 公式永久内置。",
+  "entrypoint": "frontend:RichNoteMediaPack",
+  "installed": true,
+  "enabled": true,
+  "optional": true,
+  "dependencies": []
+}

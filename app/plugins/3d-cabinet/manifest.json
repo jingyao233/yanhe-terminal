@@ -1,0 +1,12 @@
+{
+  "id": "3d-cabinet",
+  "name": "3D 唱片磁带展柜",
+  "version": "0.1.0",
+  "category": "theme",
+  "description": "在课程档案库启用 Three.js 3D 磁带展柜导轨视图；停用后默认使用轻快、支持拖拽排序的网格卡片。",
+  "entrypoint": "frontend:CourseCassetteCabinet",
+  "installed": true,
+  "enabled": true,
+  "optional": true,
+  "dependencies": []
+}

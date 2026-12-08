@@ -1,0 +1,863 @@
+import React, { useEffect, useState } from "react";
+import { Archive, Download, FolderOpen, KeyRound, Palette, RefreshCw, RotateCw, Settings, Sparkles, Wifi } from "lucide-react";
+import { RhineHeaderTelemetry, RhinePanelFrame, RhineSelect, RhineToggle } from "./RhineDecorations";
+import { BOOT_INTRO_MODE_KEY, type BootIntroMode } from "./RhineBootIntro";
+import { TechTooltip } from "./TechTooltip";
+import type { ThemeMode } from "../App";
+import type { AppUpdateState } from "../store/useStudioStore";
+
+interface SettingsViewProps {
+  engineUrl: string;
+  tokenStatus?: { has_token?: boolean; valid?: boolean; expired?: boolean; message?: string } | null;
+  config: any;
+  downloadRoot: string;
+  onChangeDownloadRoot: () => Promise<void>;
+  saveConfigPatch: (updater: (prev: any) => any) => Promise<void>;
+  yanheToken: string;
+  setYanheToken: (v: string) => void;
+  hasSavedToken: boolean;
+  onSaveToken: () => Promise<void>;
+  llmApiKey: string;
+  setLlmApiKey: (v: string) => void;
+  modelKeyMasked: string;
+  onSaveModelKey: () => Promise<void>;
+  asrApiKey: string;
+  setAsrApiKey: (v: string) => void;
+  asrKeyMasked: string;
+  onSaveAsrKey: () => Promise<void>;
+  theme: ThemeMode;
+  setTheme: (t: ThemeMode) => void;
+  motionDecor: boolean;
+  setMotionDecor: (v: boolean) => void;
+  desktopNotify: boolean;
+  setDesktopNotify: (v: boolean) => void;
+  appUpdate: AppUpdateState;
+  onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
+  onApplyAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
+  onRestartAppUpdate: () => Promise<void>;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  engineUrl,
+  tokenStatus,
+  config,
+  downloadRoot,
+  onChangeDownloadRoot,
+  saveConfigPatch,
+  yanheToken,
+  setYanheToken,
+  hasSavedToken,
+  onSaveToken,
+  llmApiKey,
+  setLlmApiKey,
+  modelKeyMasked,
+  onSaveModelKey,
+  asrApiKey,
+  setAsrApiKey,
+  asrKeyMasked,
+  onSaveAsrKey,
+  theme,
+  setTheme,
+  motionDecor,
+  setMotionDecor,
+  desktopNotify,
+  setDesktopNotify,
+  appUpdate,
+  onCheckAppUpdate,
+  onApplyAppUpdate,
+  onRestartAppUpdate,
+}) => {
+  const [tokenCopied, setTokenCopied] = useState(false);
+  const [diagResult, setDiagResult] = useState<any>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [backupResult, setBackupResult] = useState<{ path: string; size_bytes: number; file_count: number } | null>(null);
+  const [backupLoading, setBackupLoading] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [updateRepo, setUpdateRepo] = useState<string>("");
+  const [updateBranch, setUpdateBranch] = useState<string>("main");
+  const [updateMirror, setUpdateMirror] = useState<string>("");
+  const [updateConfigSaved, setUpdateConfigSaved] = useState(false);
+
+  useEffect(() => {
+    setUpdateRepo(config?.update?.repo || "");
+    setUpdateBranch(config?.update?.branch || "main");
+    setUpdateMirror(config?.update?.mirror_prefix || "");
+  }, [config?.update?.repo, config?.update?.branch, config?.update?.mirror_prefix]);
+
+  const handleSaveUpdateConfig = async () => {
+    setActionError(null);
+    try {
+      await saveConfigPatch((c) => ({
+        ...c,
+        update: {
+          repo: updateRepo.trim(),
+          branch: updateBranch.trim() || "main",
+          mirror_prefix: updateMirror.trim(),
+        },
+      }));
+      setUpdateConfigSaved(true);
+      setTimeout(() => setUpdateConfigSaved(false), 1800);
+    } catch {
+      setActionError("保存更新仓库配置失败，请检查引擎连接。");
+    }
+  };
+  const [bootIntroMode, setBootIntroMode] = useState<BootIntroMode>(() => {
+    try {
+      const raw = localStorage.getItem(BOOT_INTRO_MODE_KEY);
+      return raw === "always" || raw === "off" || raw === "daily" ? raw : "daily";
+    } catch {
+      return "daily";
+    }
+  });
+
+  const handleBootIntroChange = (mode: BootIntroMode) => {
+    setBootIntroMode(mode);
+    try {
+      localStorage.setItem(BOOT_INTRO_MODE_KEY, mode);
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const handleRunDiagnostics = async () => {
+    setDiagLoading(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`${engineUrl}/api/system/diagnostics`);
+      if (res.ok) {
+        setDiagResult(await res.json());
+      } else {
+        setActionError(`网络诊断请求失败（状态码 ${res.status}），请确认后端引擎是否正常运行。`);
+      }
+    } catch {
+      setActionError("无法连接本地引擎执行网络诊断，请稍后重试。");
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  const handleRunBackup = async () => {
+    setBackupLoading(true);
+    setActionError(null);
+    try {
+      const res = await fetch(`${engineUrl}/api/storage/backup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ include_media: false }),
+      });
+      if (res.ok) {
+        setBackupResult(await res.json());
+      } else {
+        setActionError(`整库备份失败（状态码 ${res.status}），请检查磁盘空间或存储路径。`);
+      }
+    } catch {
+      setActionError("无法连接本地引擎执行备份，请稍后重试。");
+    } finally {
+      setBackupLoading(false);
+    }
+  };
+
+  const themeChoices: { id: ThemeMode; label: string; desc: string }[] = [
+    { id: "light", label: "浅色安宁", desc: "暖灰纸面 · 赭石" },
+    { id: "dark-orange", label: "深色橙黑", desc: "黑曜石 · 莱茵橙" },
+    { id: "dark-blue", label: "深色蓝黑", desc: "午夜蓝 · 精密青" },
+  ];
+
+  return (
+    <div className="space-y-5">
+      <div className="flex items-center justify-between border-b border-[var(--rl-line)] pb-3.5">
+        <div>
+          <div className="flex items-center gap-3 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
+            <span>06 // SETTINGS</span>
+            <RhineHeaderTelemetry label="CONFIG // SYNCED" />
+          </div>
+          <h2 className="mt-0.5 text-xl font-bold text-[var(--rl-ink)]">系统设置与统一模型中心</h2>
+        </div>
+        <Settings className="h-5 w-5 text-[var(--rl-muted)]" />
+      </div>
+
+      {/* Appearance & Motion Preferences */}
+      <RhinePanelFrame className="p-6">
+        <div className="mb-3.5 flex items-center gap-2 border-b border-[var(--rl-line)] pb-2.5 text-sm font-bold text-[var(--rl-ink)]">
+          <Palette className="h-4 w-4 text-[var(--rl-accent)]" />
+          <span>界面风格与机能动效</span>
+        </div>
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div>
+            <TechTooltip termKey="setting_theme_mode" indicator>
+              <div className="mb-2 text-xs font-medium text-[var(--rl-muted)]">色彩主题</div>
+            </TechTooltip>
+            <div className="grid grid-cols-3 gap-2">
+              {themeChoices.map((t) => {
+                const active = theme === t.id;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setTheme(t.id)}
+                    className={`border px-3 py-2 text-left transition-all ${
+                      active
+                        ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                        : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                    }`}
+                  >
+                    <div className="text-xs font-bold">{t.label}</div>
+                    <div
+                      className={`mt-0.5 text-[10px] ${
+                        active ? "opacity-80" : "text-[var(--rl-muted)]"
+                      }`}
+                    >
+                      {t.desc}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+          <div className="flex flex-col justify-end space-y-2.5">
+            <RhineToggle
+              checked={motionDecor}
+              onChange={setMotionDecor}
+              label="界面机能动效装饰"
+              sublabel="开启轨道星环旋转与遥测扫光线；关闭后保持静态极简"
+            />
+            <RhineToggle
+              checked={desktopNotify}
+              onChange={setDesktopNotify}
+              label="课程完成 Windows 系统提醒"
+              sublabel="单节或批量课程跑完时弹出 Windows 桌面通知并播放提示音"
+            />
+            <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3.5 py-2.5">
+              <div>
+                <TechTooltip termKey="setting_boot_intro" indicator>
+                  <div className="text-[13px] font-medium text-[var(--rl-ink)]">启动开屏动画</div>
+                </TechTooltip>
+                <div className="mt-0.5 text-[11px] text-[var(--rl-muted)]">控制每次打开软件时的莱茵启动动画频次</div>
+              </div>
+              <div className="flex items-center gap-1">
+                {(
+                  [
+                    ["daily", "每天首次"],
+                    ["always", "每次启动"],
+                    ["off", "关闭"],
+                  ] as const
+                ).map(([m, label]) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => handleBootIntroChange(m)}
+                    className={`border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                      bootIntroMode === m
+                        ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                        : "border-[var(--rl-line)] bg-[var(--rl-surface)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </RhinePanelFrame>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* Storage Root + Credentials + Unified Model Hub */}
+        <RhinePanelFrame className="flex h-full flex-col space-y-4 p-6">
+          {/* Storage location changer */}
+          <div className="space-y-2 border-b border-[var(--rl-line)] pb-4">
+            <div className="flex items-center justify-between text-sm font-bold text-[var(--rl-ink)]">
+              <span className="flex items-center gap-2">
+                <FolderOpen className="h-4 w-4 text-[var(--rl-accent)]" />
+                <TechTooltip termKey="local_first">本地存储根目录</TechTooltip>
+              </span>
+              <button
+                onClick={onChangeDownloadRoot}
+                className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-1 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                更改保存位置
+              </button>
+            </div>
+            <div className="truncate border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink-2)]">
+              {downloadRoot}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 text-sm font-bold text-[var(--rl-ink)]">
+            <KeyRound className="h-4 w-4 text-[var(--rl-accent)]" />
+            <span>延河课堂登录凭证</span>
+            <span
+              className={`ml-auto px-2.5 py-0.5 font-mono-tech text-[11px] font-medium ${
+                hasSavedToken
+                  ? "bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                  : "border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] text-[var(--rl-accent)]"
+              }`}
+            >
+              {hasSavedToken ? "已加密保存" : "未配置"}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-xs text-[var(--rl-muted)]">
+            <TechTooltip termKey="yanhe_token">
+              auth.token（保存后自动填入，无需重复填写）
+            </TechTooltip>
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard.writeText(
+                  'JSON.parse(localStorage.getItem("auth") || "{}").token'
+                );
+                setTokenCopied(true);
+                setTimeout(() => setTokenCopied(false), 2000);
+              }}
+              className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+            >
+              {tokenCopied ? "已复制控制台代码 ✓" : "复制获取 Token 代码"}
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="password"
+              value={yanheToken}
+              onChange={(e) => setYanheToken(e.target.value)}
+              placeholder="粘贴 localStorage.auth.token"
+              className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+            />
+            <button
+              onClick={onSaveToken}
+              className="bg-[var(--rl-signal)] px-4 py-2 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+            >
+              保存
+            </button>
+          </div>
+
+          {config && (
+            <div className="space-y-4 border-t border-[var(--rl-line)] pt-4">
+              {/* 1) 文字总结 LLM API */}
+              <div className="space-y-2.5">
+                <div className="flex items-center gap-2 text-sm font-bold text-[var(--rl-ink)]">
+                  <Sparkles className="h-4 w-4 text-[var(--rl-accent)]" />
+                  <TechTooltip termKey="unified_ai">文字总结大模型 (LLM API)</TechTooltip>
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <input
+                    value={config.llm.base_url}
+                    onChange={(e) =>
+                      saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, base_url: e.target.value } }))
+                    }
+                    placeholder="LLM Base URL"
+                    className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                  />
+                  <input
+                    value={config.llm.model}
+                    onChange={(e) =>
+                      saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, model: e.target.value } }))
+                    }
+                    placeholder="总结模型 (如 qwen3.5-plus / deepseek-chat)"
+                    className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="password"
+                    value={llmApiKey}
+                    onChange={(e) => setLlmApiKey(e.target.value)}
+                    placeholder={
+                      modelKeyMasked
+                        ? `LLM Key 已保存 (${modelKeyMasked})，输入新 Key 可覆盖`
+                        : "输入文字总结 LLM API Key"
+                    }
+                    className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                  />
+                  <button
+                    onClick={onSaveModelKey}
+                    className="bg-[var(--rl-signal)] px-4 py-2 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+                  >
+                    保存 LLM Key
+                  </button>
+                </div>
+              </div>
+
+              {/* 2) 语音识别 ASR API（独立配置） */}
+              <div className="space-y-2.5 border-t border-[var(--rl-line)] pt-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <TechTooltip termKey="asr_engine">
+                    <span className="text-sm font-bold text-[var(--rl-ink)]">语音识别模型 (ASR 独立 API)</span>
+                  </TechTooltip>
+                  <RhineSelect
+                    value={config.asr?.provider ?? "local"}
+                    onChange={(p) => {
+                      const presets: Record<string, { engine: string; base_url: string; model: string }> = {
+                        local: { engine: "faster-whisper", base_url: "", model: "small" },
+                        siliconflow: {
+                          engine: "sensevoice",
+                          base_url: "https://api.siliconflow.cn/v1",
+                          model: "FunAudioLLM/SenseVoiceSmall",
+                        },
+                        groq: {
+                          engine: "groq-whisper",
+                          base_url: "https://api.groq.com/openai/v1",
+                          model: "whisper-large-v3-turbo",
+                        },
+                        "aliyun-paraformer": {
+                          engine: "paraformer",
+                          base_url: "https://dashscope.aliyuncs.com/api/v1",
+                          model: "paraformer-v2",
+                        },
+                      };
+                      const chosen = presets[p] ?? presets.local;
+                      saveConfigPatch((c) => ({
+                        ...c,
+                        asr: {
+                          ...c.asr,
+                          provider: p,
+                          engine: chosen.engine,
+                          base_url: chosen.base_url,
+                          model: chosen.model,
+                        },
+                      }));
+                    }}
+                    options={[
+                      { value: "local", label: "本地高精度离线模型（Faster-Whisper / SenseVoice）" },
+                      { value: "siliconflow", label: "硅基流动 SenseVoiceSmall（国内直连推荐）" },
+                      { value: "groq", label: "Groq whisper-large-v3-turbo（极速免费层）" },
+                      { value: "aliyun-paraformer", label: "阿里云百炼 Paraformer-v2（热词最强）" },
+                    ]}
+                    className="w-72 max-w-full"
+                    menuClassName="right-0 left-auto w-80"
+                  />
+                </div>
+
+                {(config.asr?.provider ?? "local") === "local" ? (
+                  <div className="flex items-center justify-between gap-3 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 text-xs">
+                    <span className="shrink-0 font-medium text-[var(--rl-ink-2)]">本地模型规格</span>
+                    <RhineSelect
+                      value={config.asr?.engine === "sensevoice" ? "sensevoice-local" : (config.asr?.whisper_model_size ?? "small")}
+                      onChange={(val) => {
+                        if (val === "sensevoice-local") {
+                          saveConfigPatch((c) => ({ ...c, asr: { ...c.asr, engine: "sensevoice" } }));
+                        } else {
+                          saveConfigPatch((c) => ({
+                            ...c,
+                            asr: { ...c.asr, engine: "faster-whisper", whisper_model_size: val },
+                          }));
+                        }
+                      }}
+                      options={[
+                        { value: "base", label: "Faster-Whisper base（轻量快速）" },
+                        { value: "small", label: "Faster-Whisper small（均衡推荐）" },
+                        { value: "medium", label: "Faster-Whisper medium（高精中文）" },
+                        { value: "large-v3-turbo", label: "Faster-Whisper large-v3-turbo（本地最强 · 8G+ 显存）" },
+                        { value: "sensevoice-local", label: "FunASR SenseVoice-Small（本地中文专精）" },
+                      ]}
+                      className="w-72 max-w-full font-mono-tech"
+                      menuClassName="right-0 left-auto w-80"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <input
+                        value={config.asr?.base_url ?? ""}
+                        onChange={(e) =>
+                          saveConfigPatch((c) => ({ ...c, asr: { ...c.asr, base_url: e.target.value } }))
+                        }
+                        placeholder="ASR Base URL"
+                        className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                      />
+                      <input
+                        value={config.asr?.model ?? ""}
+                        onChange={(e) =>
+                          saveConfigPatch((c) => ({ ...c, asr: { ...c.asr, model: e.target.value } }))
+                        }
+                        placeholder="ASR 模型名"
+                        className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="password"
+                        value={asrApiKey}
+                        onChange={(e) => setAsrApiKey(e.target.value)}
+                        placeholder={
+                          asrKeyMasked
+                            ? `ASR Key 已保存 (${asrKeyMasked})，输入新 Key 可覆盖`
+                            : "输入语音识别 ASR API Key"
+                        }
+                        className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                      />
+                      <button
+                        onClick={onSaveAsrKey}
+                        className="bg-[var(--rl-signal)] px-4 py-2 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+                      >
+                        保存 ASR Key
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                {(
+                  [
+                    ["enable_ai_title", "AI 课程主标题"],
+                    ["enable_ai_hotwords", "AI 提炼热词"],
+                  ] as const
+                ).map(([key, label]) => {
+                  const active = config.llm[key];
+                  return (
+                    <button
+                      key={key}
+                      onClick={() =>
+                        saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, [key]: !active } }))
+                      }
+                      className={`border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                        active
+                          ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                          : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+                      }`}
+                    >
+                      {active ? "✓ " : ""}
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </RhinePanelFrame>
+
+        {/* Hardware, Processing & Retention */}
+        {config && (
+          <RhinePanelFrame className="flex h-full flex-col space-y-3 p-6">
+            <div className="border-b border-[var(--rl-line)] pb-2.5 text-sm font-bold text-[var(--rl-ink)]">
+              硬件加速、处理策略与保留开关
+            </div>
+            <RhineToggle
+              checked={config.hardware.prefer_gpu}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({ ...c, hardware: { ...c.hardware, prefer_gpu: v } }))
+              }
+              label={<TechTooltip termKey="gpu_accel">GPU 硬件加速（硬解抽帧 + CUDA）</TechTooltip>}
+              accent="lime"
+            />
+            <RhineToggle
+              checked={config.slides.non_ppt_filter_enabled}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({
+                  ...c,
+                  slides: { ...c.slides, non_ppt_filter_enabled: v },
+                }))
+              }
+              label={<TechTooltip termKey="non_ppt_filter">非 PPT 切屏过滤（本地）</TechTooltip>}
+            />
+            <RhineToggle
+              checked={config.slides.dedup_revisit_enabled}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({
+                  ...c,
+                  slides: { ...c.slides, dedup_revisit_enabled: v },
+                }))
+              }
+              label={<TechTooltip termKey="revisit_dedup">PPT 回退去重（本地）</TechTooltip>}
+            />
+            <RhineToggle
+              checked={config.asr.local_homophone_correction}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({
+                  ...c,
+                  asr: { ...c.asr, local_homophone_correction: v },
+                }))
+              }
+              label={<TechTooltip termKey="asr_cleanup">ASR 清洗与同音词典</TechTooltip>}
+              accent="lime"
+            />
+            <RhineToggle
+              checked={Boolean(config.hardware?.low_power_mode)}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({
+                  ...c,
+                  hardware: { ...c.hardware, low_power_mode: v, max_workers: v ? 1 : 4 },
+                }))
+              }
+              label={<TechTooltip termKey="low_power_mode">低配后台限核模式（CPU 省电）</TechTooltip>}
+            />
+            <RhineToggle
+              checked={Boolean(config.auto_poll_enabled)}
+              onChange={(v) =>
+                saveConfigPatch((c) => ({
+                  ...c,
+                  auto_poll_enabled: v,
+                }))
+              }
+              label={<TechTooltip termKey="auto_poll">新回放自动轮询提醒</TechTooltip>}
+            />
+
+            <div className="border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5">
+              <div className="mb-2.5 flex items-center justify-between gap-2 text-xs font-medium text-[var(--rl-ink-2)]">
+                <TechTooltip termKey="retention_switch">事后媒体保留 &amp; 笔记风格</TechTooltip>
+                <RhineSelect
+                  value={config.llm.note_preset}
+                  onChange={(val) =>
+                    saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, note_preset: val } }))
+                  }
+                  options={[
+                    { value: "detailed", label: "详尽实录" },
+                    { value: "exam", label: "考前提纲" },
+                    { value: "formula", label: "公式推导" },
+                    { value: "code", label: "实验代码" },
+                  ]}
+                  className="w-32"
+                  menuClassName="right-0 left-auto"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {(
+                  [
+                    ["keep_video", "保留原视频"],
+                    ["keep_audio", "保留提取音频"],
+                  ] as const
+                ).map(([key, name]) => {
+                  const active = config.retention[key];
+                  return (
+                    <button
+                      key={key}
+                      onClick={() =>
+                        saveConfigPatch((c) => ({
+                          ...c,
+                          retention: { ...c.retention, [key]: !active },
+                        }))
+                      }
+                      className={`border px-3 py-1 text-xs font-semibold transition-colors ${
+                        active
+                          ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                          : "border-[var(--rl-line)] bg-[var(--rl-surface)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+                      }`}
+                    >
+                      {active ? "✓ " : ""}
+                      {name}
+                    </button>
+                  );
+                })}
+                <span className="ml-auto text-[11px] text-[var(--rl-muted)]">
+                  PPT / 转写 / AI 校对 / 笔记请在总览页勾选
+                </span>
+              </div>
+            </div>
+          </RhinePanelFrame>
+        )}
+
+        <RhinePanelFrame className="space-y-4 p-5 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-[var(--rl-ink-2)]">
+              <Wifi className="h-4 w-4 text-[var(--rl-accent)]" /> 校园网 / VPN 一键诊断 &amp; 整库打包备份
+            </div>
+            <div className="flex items-center gap-2">
+              {tokenStatus && (
+                <span
+                  className={`border px-2 py-0.5 font-mono-tech text-[11px] ${
+                    tokenStatus.expired
+                      ? "border-red-400 bg-red-500/10 text-red-500"
+                      : tokenStatus.valid
+                        ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600"
+                        : "border-[var(--rl-line)] text-[var(--rl-muted)]"
+                  }`}
+                >
+                  {tokenStatus.message}
+                </span>
+              )}
+              <TechTooltip termKey="campus_diag">
+                <button
+                  onClick={handleRunDiagnostics}
+                  disabled={diagLoading}
+                  className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 text-xs font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] disabled:opacity-50"
+                >
+                  <Wifi className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                  {diagLoading ? "正在探测..." : "校园网 / VPN 诊断"}
+                </button>
+              </TechTooltip>
+              <TechTooltip termKey="library_backup">
+                <button
+                  onClick={handleRunBackup}
+                  disabled={backupLoading}
+                  className="flex h-8 items-center gap-1.5 border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-3 text-xs font-semibold text-[var(--rl-accent)] hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)] disabled:opacity-50"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  {backupLoading ? "打包中..." : "整库打包备份 (ZIP)"}
+                </button>
+              </TechTooltip>
+            </div>
+          </div>
+
+          {actionError && (
+            <div className="border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+              {actionError}
+            </div>
+          )}
+
+          {diagResult && (
+            <div className="space-y-2 border border-[var(--rl-line)] bg-[var(--rl-field)] p-3 text-xs">
+              <div className="font-semibold text-[var(--rl-ink)]">{diagResult.summary}</div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                {(diagResult.probes || []).map((p: any) => (
+                  <div key={p.url} className="border border-[var(--rl-line)] bg-[var(--rl-surface)] p-2">
+                    <div className="truncate font-medium text-[var(--rl-ink)]">{p.name}</div>
+                    <div className="mt-1 flex items-center justify-between font-mono-tech text-[11px]">
+                      <span className={p.ok ? "text-emerald-600" : "text-red-500"}>
+                        {p.ok ? `OK (${p.status_code ?? 200})` : "不可达"}
+                      </span>
+                      <span className="text-[var(--rl-muted)]">{p.latency_ms} ms</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {backupResult && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-[var(--rl-ink)]">
+              <span>
+                已备份 {backupResult.file_count} 个课件/笔记/日程文件（{(backupResult.size_bytes / 1024 / 1024).toFixed(2)} MB）：
+                <span className="ml-1 font-mono-tech text-[11px]">{backupResult.path}</span>
+              </span>
+              <button
+                onClick={() => window.yanheDesktop?.openPath(backupResult.path)}
+                className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold hover:border-[var(--rl-accent)]"
+              >
+                打开备份文件
+              </button>
+            </div>
+          )}
+        </RhinePanelFrame>
+
+        <RhinePanelFrame className="space-y-4 p-5 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold tracking-wider text-[var(--rl-ink-2)]">
+              <RefreshCw className="h-4 w-4 text-[var(--rl-accent)]" />
+              <span>应用版本与一键更新</span>
+              <span className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[var(--rl-ink)] tabular-nums">
+                v{appUpdate.localVersion}
+              </span>
+              <span className="border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[11px] text-[var(--rl-accent)]">
+                {appUpdate.mode === "packaged" ? "正式安装包模式" : "源码直通车模式"}
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => void onCheckAppUpdate(updateRepo, updateBranch, updateMirror)}
+                disabled={appUpdate.status === "checking" || appUpdate.status === "updating"}
+                className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 text-xs font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] disabled:opacity-50"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 text-[var(--rl-accent)] ${appUpdate.status === "checking" ? "animate-spin" : ""}`} />
+                {appUpdate.status === "checking" ? "正在检查..." : "检查更新"}
+              </button>
+              {appUpdate.hasUpdate && appUpdate.status !== "ready_restart" && (
+                <button
+                  type="button"
+                  onClick={() => void onApplyAppUpdate(updateRepo, updateBranch, updateMirror)}
+                  disabled={appUpdate.status === "updating"}
+                  className="flex h-8 items-center gap-1.5 border border-[var(--rl-signal)] bg-[var(--rl-signal)] px-3 text-xs font-bold text-[var(--rl-signal-ink)] hover:opacity-90 disabled:opacity-50"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {appUpdate.status === "updating" ? "正在更新..." : `立即更新到 v${appUpdate.remoteVersion}`}
+                </button>
+              )}
+              {appUpdate.status === "ready_restart" && (
+                <button
+                  type="button"
+                  onClick={() => void onRestartAppUpdate()}
+                  className="flex h-8 items-center gap-1.5 border border-emerald-500 bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+                >
+                  <RotateCw className="h-3.5 w-3.5" />
+                  立即重启生效
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
+                GitHub 仓库（用户名/仓库名）
+              </label>
+              <input
+                type="text"
+                value={updateRepo}
+                onChange={(e) => setUpdateRepo(e.target.value)}
+                placeholder="例如：username/yanhe-study-studio"
+                className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
+                源码同步分支（源码模式）
+              </label>
+              <input
+                type="text"
+                value={updateBranch}
+                onChange={(e) => setUpdateBranch(e.target.value)}
+                placeholder="main"
+                className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
+                可选 GitHub 加速前缀（留空直连）
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={updateMirror}
+                  onChange={(e) => setUpdateMirror(e.target.value)}
+                  placeholder="例如：https://ghproxy.net/"
+                  className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+                />
+                <button
+                  type="button"
+                  onClick={handleSaveUpdateConfig}
+                  className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                >
+                  {updateConfigSaved ? "已保存" : "保存"}
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div
+            className={`border px-3 py-2 text-xs ${
+              appUpdate.status === "error"
+                ? "border-red-500/60 bg-red-500/10 text-red-500"
+                : appUpdate.status === "ready_restart"
+                  ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600"
+                  : appUpdate.hasUpdate
+                    ? "border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] text-[var(--rl-ink)]"
+                    : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)]"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span>{appUpdate.message}</span>
+              {(appUpdate.status === "updating" || appUpdate.status === "ready_restart") && (
+                <span className="font-mono-tech text-[11px] font-semibold tabular-nums">
+                  {appUpdate.percent}%
+                </span>
+              )}
+            </div>
+            {(appUpdate.status === "updating" || appUpdate.status === "ready_restart") && (
+              <div className="mt-2 h-1.5 w-full overflow-hidden bg-[var(--rl-line)]">
+                <div
+                  className="h-full bg-[var(--rl-accent)] transition-all duration-300"
+                  style={{ width: `${Math.max(4, Math.min(100, appUpdate.percent))}%` }}
+                />
+              </div>
+            )}
+            {appUpdate.releaseNotes && appUpdate.hasUpdate && (
+              <div className="mt-2 max-h-24 overflow-y-auto whitespace-pre-wrap border-t border-[var(--rl-line)] pt-2 font-mono-tech text-[11px] text-[var(--rl-muted)]">
+                {appUpdate.releaseNotes}
+              </div>
+            )}
+          </div>
+        </RhinePanelFrame>
+      </div>
+    </div>
+  );
+};

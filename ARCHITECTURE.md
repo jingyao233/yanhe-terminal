@@ -1,0 +1,45 @@
+# 项目体检与架构地图（ARCHITECTURE.md）
+
+> 最近更新：2026-12-08（完成全站 UI 莱茵机能风深度审查与 4 阶段精修：保留机能风与全局光学准星，阅读区提至 14px + 最大行宽限制、AI 回答接入富文本渲染、文案与直角细节统一、工作台高度对齐与双栏窄屏自适应、动效开关全站收敛、拖拽高亮反馈与防静默中文报错）
+> 架构状态：**已完成全部三层架构重构、全局数据中枢打通、4 大核心算法优化、阶段 4~5 全量功能与实测清零，以及阶段 6 莱茵机能风 UI 深度对齐。**
+
+---
+
+## 一、三层分离后的文件分工表（大白话版）
+
+整个软件分为 **桌面外壳**、**前端界面（数据中枢 + 展示组件）**、**后端引擎（接口接线 + 数据与服务 + 核心算法）**。
+
+### 1. 桌面外壳（位于 `app/electron/`）
+| 文件 | 负责的工作（大白话） |
+| :--- | :--- |
+| `main.ts` | 程序的“总管”：启动窗口、拉起并守护 Python 后端引擎（意外退出自动保护性重启）、系统选文件弹窗、独立窗口、自动登录北理教务系统抓考试安排，以及打包态自动更新（`electron-updater`）与源码态安全重启。 |
+| `preload.ts` | 外壳和网页界面之间的“传话筒”。 |
+
+### 2. 前端界面（位于 `app/src/`）
+| 层级 / 文件 | 负责的工作（大白话） |
+| :--- | :--- |
+| **【数据中枢层】**<br>`store/useStudioStore.ts` | **前端统一状态大管家**：收拢全部全局状态、后端请求函数（拉流/批量/本地处理/删改/改名/排序/导出/密钥/配置）、四方时间锚点联动（`jumpToTime` / `jumpToSlide`）、任务流程勾选与已归档识别，以及 WebSocket 实时进度监听。 |
+| **【主外壳】**<br>`App.tsx`（已瘦身至 ~310 行） | **轻量外壳**：只负责顶部窗体栏、左侧导航栏、按菜单切换页面、快捷键命令面板与知识图谱弹窗挂载。 |
+| **【总览控制台】**<br>`components/overview/OverviewConsole.tsx` | **任务控制台**：顶部横幅（含遥测信号微柱、平稳刻度导轨与实时脉冲）、`RhineRollingDigits` 机械滚动时钟与动效统计卡片、单节拉流/批量队列（自动规整识别已归档课次并跑完即撤勾）/本地直通三大输入框、双层进度条面板（当前课次 + 总队列）、最近课程快速跳转。 |
+| **【课程档案库】**<br>`components/archive/CourseArchiveView.tsx`<br>`components/archive/CourseGridView.tsx`<br>`components/CourseCassetteCabinet.tsx` | **课程档案页**：`CourseArchiveView` 负责在“3D 唱片展柜”和“网格卡片（`CourseGridView`）”之间切换展示；`CourseCassetteCabinet` 支持悬停单卡微抬起、滚轮反向切课/拖拽浏览与机械滚动编号；`CourseGridView` 支持跨课程拖拽转移、课程/课次拖拽排序与真实文件夹重命名。 |
+| **【学习工作台】**<br>`components/WorkbenchView.tsx`（已瘦身至 ~260 行）<br>`components/workbench/WorkbenchToolbar.tsx`<br>`components/workbench/SlidePreviewPanel.tsx`<br>`components/workbench/AskAiPanel.tsx`<br>`components/workbench/NoteEditorPanel.tsx`<br>`components/workbench/TranscriptPanel.tsx`<br>`components/workbench/VideoPlayerPanel.tsx` | **工作台容器与 6 大独立面板**：`WorkbenchView` 负责 6 个模块的顺序、S/M/L 尺寸切换、本地布局持久化（`yanhe_workbench_layout_v2`，默认 PPT 6格 + 笔记 6格齐平并排）、一键预设与「同步滚动」三方调度；`WorkbenchToolbar` 收拢导出菜单与 `热词 (N) ▾` 浮层；`SlidePreviewPanel` 支持 PPT 预览（悬停才显 `问 AI`）、高清大图灯箱（支持滚轮与左右点击切页）、穿插播放合并后的完整课堂嵌入视频；`AskAiPanel` 支持多轮问答历史与快捷提问；`NoteEditorPanel` 默认“预览”大屏阅读并支持全宽「放大/还原」；`TranscriptPanel`、`VideoPlayerPanel` 各自独立。 |
+| **【其余独立页面与小组件】**<br>`ScheduleView.tsx` / `SettingsView.tsx` / `ModulesView.tsx` / `StudyToolboxPanel.tsx` / `RichNotePreview.tsx` / `KnowledgeAndSearchModal.tsx` / `TelemetryProgressPanel.tsx` / `CommandPalette.tsx` / `SketchPadModal.tsx` / `TechTooltip.tsx` / `Rhine*` | 分别负责课程规划、系统设置（含开屏频控与动效开关）、微内核模块联动中心、`StudyToolboxPanel` 复习工具箱、`RichNotePreview`（支持 Mermaid、ECharts、交互动画、3D 模型、KaTeX 公式、表格与 Callout）、全库检索与知识图谱、进度条面板、命令面板、手绘白板、全站分级悬停解释框，以及 `RhineDecorations`（`RhineCheckbox`、`RhineSelect`、`RhineRollingDigits`、`RhineHeaderTelemetry`）、6 形态双层光学 `RhineCursor`、三段式授权 `RhineBootIntro`。 |
+
+### 3. 后端引擎（位于 `app/engine/src/yanhe_engine/`）
+| 层级 / 文件 | 负责的工作（大白话） |
+| :--- | :--- |
+| **【接口接线层】**<br>`server.py`（已瘦身至 ~46 行）<br>`routers/system.py`<br>`routers/courses.py`<br>`routers/pipeline.py`<br>`routers/schedule.py` | **纯接发请求层**：`server.py` 只负责启动 FastAPI 和挂接 4 个分类路由与 WebSocket 入口；4 个路由文件只管收参数、返回结果，不亲自干删文件、算逻辑的脏活。 |
+| **【数据中枢与服务层】**<br>`kernel/runtime.py`<br>`kernel/progress.py`<br>`kernel/session_service.py`<br>`kernel/updater.py`<br>`kernel/config.py` / `storage.py` / `secrets.py` / `cache.py` / `schedule.py` / `study_tools.py` / `media_tools.py` / `handout.py` / `ecosystem.py` / `diagnostics.py` / `plugins.py` | **后端数据管家与业务服务**：`runtime.py` 统一管理配置、密钥、日程、错题本和插件实例；`storage.py` 管理本地目录、统一命名规范与课次自然时间排序；`progress.py` 统一广播实时进度；`updater.py` 负责源码直通车模式的 GitHub 版本比对、受保护替换与自动重编译；`session_service.py` 负责课次详情拼装（含 `video_clips`）、安全删改、转移课次、重校对、定向图文问 AI、教务导入等业务操作。 |
+| **【硬件与平台对接】**<br>`hardware/gpu.py`<br>`plugins/yanhe_bridge.py` & `yanhe_stage0/` | 显卡加速探测（CUDA / DirectML / CPU）；延河课堂接口校验与加密视频流下载合并（已支持本地完整视频验货缓存复用，避免重复下载）。 |
+| **【核心算法与流水线层】**<br>`pipeline/runner.py`（已瘦身至 ~290 行）<br>`pipeline/video_frames.py`<br>`pipeline/slide_extractor.py`<br>`pipeline/slide_importer.py`<br>`pipeline/asr_runner.py`<br>`pipeline/note_synthesizer.py`<br>`pipeline/ppt_filter.py` / `asr_engines.py` / `asr_cleanup.py` / `transcript_polish.py` / `model_hub.py`（含超长自动续写与分章独立精修）/ `proofreader.py` / `exporter.py` / `transcript_io.py` | **各司其职的流水线发动机**：`runner.py` 只负责总串联（先提 PPT 热词与当页词袋再带热词听写，含失败保留媒体现场与断点复用）；`video_frames.py` 专管自适应 PyAV 跳关键帧高速抽帧；`slide_extractor.py` 专管 PPT 判稳、断点续跑、认字前视觉指纹查重、OCR、嵌入视频按所属幻灯片合并切片；`asr_runner.py` 专管显卡 `BatchedInferencePipeline`（`int8_float16` · `batch_size=8`）高速批处理转写；`asr_cleanup.py` 含全课 `HotwordHomophoneCorrector` 与基于 `pypinyin` + `rapidfuzz` 的同时间段模糊音交叉纠错器 `SlideAlignedCorrector`；`model_hub.py` 负责基于真实时间窗的同屏 PPT 交叉印证校对与笔记知识点联想；`note_synthesizer.py` 专管多时间段精确上下文构建与本地笔记组装。 |
+
+---
+
+## 二、当前真实遗留与可选扩展清单（阶段 5 同步更新）
+
+1. **已全部解决的早期隐患**：
+   - 全局数据中枢脱节、PPT 排序字段名不一致、静默失败、批量任务崩溃、5 大非必要模块真联动、桌面/No Signal/嵌入视频过滤、DirectML 防闪退并发、PyAV 高速抽帧、ASR 15 秒重叠防漏、长课笔记不断尾、四方时间锚点联动、点选 PPT/截图问 AI、导出文件按课程重命名、自然时间排序均已落地。
+2. **尚待按需补充的可选增强项**：
+   - **历史课次主标题补齐**：早期跑出的几节课 `meta.json` 中 `primary_title` 仍等于 `time_slot`，尚未补齐主题主标题（需对老课次补跑主题归纳或手动重命名）。
+   - **Qwen Audio 3.1 与 Qwen OCR 云端完整性校验**：目前尚未接入，可在后续按需扩展。
+   - **3D 展柜旧“归类”按钮清理**：网格卡片已改为跨课程拖拽转移，3D 展柜右侧检视仓如不再需要可一并精简。

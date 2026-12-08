@@ -1,0 +1,12 @@
+{
+  "id": "rhine-fx",
+  "name": "莱茵终端视觉动效包",
+  "version": "0.1.0",
+  "category": "theme",
+  "description": "启用开屏终端授权动画、双层光学准星光标与全局遥测扫光装饰；停用后切换为安静极简办公体验。",
+  "entrypoint": "frontend:RhineLabFx",
+  "installed": true,
+  "enabled": true,
+  "optional": true,
+  "dependencies": []
+}

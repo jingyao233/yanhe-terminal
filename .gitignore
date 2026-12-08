@@ -1,0 +1,73 @@
+# ==============================
+# 1. 隐私、密钥与本地数据（严禁上传）
+# ==============================
+key.bin
+.env
+.env.*
+*secret*
+*cookie*
+*token*
+*.pem
+*.key
+*.db
+*.sqlite
+*.sqlite3
+
+# 课程下载目录与个人学习档案
+app/download/
+app/engine/download/
+
+# 大体积音视频与媒体缓存
+*.mp4
+*.ts
+*.m4s
+*.mkv
+*.avi
+*.mov
+*.flv
+*.wav
+*.mp3
+*.flac
+*.m4a
+*.aac
+
+# ==============================
+# 2. 本地依赖库与运行环境
+# ==============================
+app/node_modules/
+app/engine/.venv/
+app/engine/venv/
+app/engine/build/
+app/engine/*.egg-info/
+app/engine/src/*.egg-info/
+
+# ==============================
+# 3. 编译打包产物与各类缓存
+# ==============================
+app/dist/
+app/dist-electron/
+app/release/
+__pycache__/
+*.py[cod]
+*$py.class
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.cache/
+*.log
+.DS_Store
+Thumbs.db
+
+# ==============================
+# 4. 过程草稿与内部开发记录（仅传最终成果）
+# ==============================
+微信输入法效果/
+功能筛选清单.html
+最新问题.txt
+用户修改备注.txt
+app/HANDOFF.md
+GEMINI.md
+WORKFLOW_STATE.md
+HANDOFF.md
+SPEC.md
+延河课堂录播课程同步PPT整理与AI笔记生成技术实现方案.md

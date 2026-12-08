@@ -1,0 +1,12 @@
+{
+  "id": "study-loop",
+  "name": "复习闭环工具箱 (Quiz / Anki / 番茄钟 / 错题本)",
+  "version": "0.1.0",
+  "category": "study",
+  "description": "在工作台挂载自测 Quiz、Anki 闪卡、生态导出、25 分钟番茄钟与课程错题本扩展面板。",
+  "entrypoint": "yanhe_engine.plugins.study_loop:StudyLoopPlugin",
+  "installed": true,
+  "enabled": true,
+  "optional": true,
+  "dependencies": []
+}
