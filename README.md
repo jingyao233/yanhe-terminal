@@ -47,7 +47,7 @@
 ## 快速开始（Windows）
 
 ### 方式一：普通用户一键安装（推荐 · 零编程环境）
-1. 前往本仓库右侧 [**Releases（发行版）**](https://github.com/jingyao233/yanhe-study-studio/releases) 页面，下载最新版的 `延河课堂学习工作台 Setup x.x.x.exe`。
+1. 前往本仓库右侧 [**Releases（发行版）**](https://github.com/jingyao233/yanhe-terminal/releases) 页面，下载最新版的 `yanhe-terminal-setup-x.x.x.exe`。
 2. 双击安装后即可直接打开使用（已内置后台引擎与基础依赖，无需手动安装 Python 或 Node.js）。
 3. 后续发布新版本时，在软件「系统设置 -> 应用版本与一键更新」中点击 **检查更新** 即可自动升级。
 
