@@ -1,0 +1,25 @@
+import { contextBridge, ipcRenderer } from "electron";
+
+contextBridge.exposeInMainWorld("yanheDesktop", {
+  minimize: () => ipcRenderer.invoke("window:minimize"),
+  maximize: () => ipcRenderer.invoke("window:maximize"),
+  close: () => ipcRenderer.invoke("window:close"),
+  pickFile: (filters?: { name: string; extensions: string[] }[]) =>
+    ipcRenderer.invoke("dialog:pick-file", filters),
+  pickDirectory: () => ipcRenderer.invoke("dialog:pick-directory"),
+  openPath: (targetPath: string) => ipcRenderer.invoke("shell:open-path", targetPath),
+  importBitViaCas: () => ipcRenderer.invoke("cas:import-bit-schedule"),
+  openDetachedWindow: () => ipcRenderer.invoke("window:open-detached"),
+  getUpdateMode: () => ipcRenderer.invoke("app:get-update-mode"),
+  checkPackagedUpdate: (repo?: string) => ipcRenderer.invoke("app:check-packaged-update", repo),
+  downloadPackagedUpdate: () => ipcRenderer.invoke("app:download-packaged-update"),
+  installPackagedUpdate: () => ipcRenderer.invoke("app:install-packaged-update"),
+  relaunchApp: () => ipcRenderer.invoke("app:relaunch-source"),
+  onUpdateEvent: (listener: (payload: any) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: any) => listener(payload);
+    ipcRenderer.on("app:update-event", wrapped);
+    return () => ipcRenderer.removeListener("app:update-event", wrapped);
+  },
+  engineUrl: "http://127.0.0.1:18765",
+  wsUrl: "ws://127.0.0.1:18765/ws/progress",
+});

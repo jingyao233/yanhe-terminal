@@ -5,6 +5,7 @@ key.bin
 .env
 .env.*
 *secret*
+!app/engine/src/yanhe_engine/kernel/secrets.py
 *cookie*
 *token*
 *.pem
@@ -19,7 +20,6 @@ app/engine/download/
 
 # 大体积音视频与媒体缓存
 *.mp4
-*.ts
 *.m4s
 *.mkv
 *.avi
