@@ -1,8 +1,8 @@
 {
   "name": "yanhe-study-studio",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
-  "description": "延河课堂课程学习管理软件 — 正式版微内核桌面端",
+  "description": "延河终端 — 课程录播转写与 AI 笔记桌面工作台",
   "author": "景曜 <jingyao23333@163.com>",
   "license": "MIT",
   "repository": {
@@ -20,8 +20,8 @@
     "dist": "npm run build && npx electron-builder --win nsis"
   },
   "build": {
-    "appId": "edu.bit.yanhe.studio",
-    "productName": "延河课堂学习工作台",
+    "appId": "edu.bit.yanhe.terminal",
+    "productName": "延河终端",
     "directories": {
       "output": "release"
     },
@@ -41,11 +41,15 @@
       }
     ],
     "win": {
-      "target": "nsis"
+      "target": "nsis",
+      "icon": "build/icon.ico"
     },
     "nsis": {
-      "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "oneClick": true,
+      "perMachine": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico"
     },
     "publish": {
       "provider": "github",

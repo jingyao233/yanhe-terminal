@@ -141,7 +141,7 @@ export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({ onComplete }) =>
                 RHINE LAB
               </span>
               <span className="mt-1 text-lg font-light tracking-[0.2em] text-[var(--rl-ink)]">
-                延河课堂
+                延河终端
               </span>
             </motion.div>
           </div>

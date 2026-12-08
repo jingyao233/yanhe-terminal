@@ -14,8 +14,6 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import httpx
-
 from yanhe_engine.kernel.progress import broadcast_progress
 
 # Paths that must NEVER be overwritten or deleted during source-mode updates.
@@ -157,6 +155,8 @@ def check_source_update(
             "repo": target_repo,
             "message": "尚未配置 GitHub 仓库地址（格式：用户名/仓库名），请先在下方填写并保存。",
         }
+
+    import httpx
 
     headers = {
         "Accept": "application/vnd.github+json",
@@ -353,6 +353,8 @@ async def run_source_update_pipeline(
         "percent": 10,
         "message": "正在从 GitHub 下载最新源码包...",
     })
+
+    import httpx
 
     with tempfile.TemporaryDirectory(prefix="yanhe_update_") as tmp_dir:
         zip_path = Path(tmp_dir) / "update.zip"

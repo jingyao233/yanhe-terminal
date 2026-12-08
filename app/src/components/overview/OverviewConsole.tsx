@@ -131,7 +131,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                 </span>
               </div>
               <h1 className="mt-2 text-2xl font-bold tracking-tight text-[var(--rl-ink)]">
-                延河课堂学习管理终端
+                延河终端
               </h1>
             </div>
             <div className="flex items-center gap-5">

@@ -162,7 +162,7 @@ export default function App() {
               <Terminal className="h-4 w-4 stroke-[2.2]" />
             </div>
             <span className="font-mono-tech text-sm font-bold tracking-[0.22em] text-[var(--rl-ink)]">
-              RHINE LAB // YANHE
+              YANHE // 延河终端
             </span>
             <span className="flex items-center gap-1" aria-hidden="true">
               <span className="h-1.5 w-3 bg-[var(--rl-accent)]" />
@@ -170,7 +170,7 @@ export default function App() {
               <span className="h-1.5 w-1 bg-[var(--rl-line)]" />
             </span>
             <span className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-0.5 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-              v0.3.0
+              v{store.appUpdate.localVersion}
             </span>
           </div>
 
