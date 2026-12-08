@@ -55,7 +55,7 @@ class LlmPolicyConfig(BaseModel):
 class RetentionConfig(BaseModel):
     """Unchecked artifacts are skipped without processing."""
 
-    keep_video: bool = True
+    keep_video: bool = False
     keep_audio: bool = False
     keep_slides: bool = True
     keep_transcript: bool = True

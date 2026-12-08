@@ -27,63 +27,19 @@ interface CourseCassetteCabinetProps {
 
 const COLUMN_SPACING = 5.2;
 const ROW_SPACING = 0.62;
+import { getCabinetPalette, isValidThemeMode, type ThemeMode } from "../themeRegistry";
+
 const SERENE_EASE = [0.22, 1, 0.36, 1] as const;
 
-type ThemeId = "light" | "dark-orange" | "dark-blue";
+type ThemeId = ThemeMode;
 
 function readThemeId(): ThemeId {
   const t = document.documentElement.getAttribute("data-theme");
-  if (t === "dark-orange" || t === "dark-blue") return t;
-  return "light";
+  return isValidThemeMode(t) ? t : "light";
 }
 
 function getThemePalette(themeId: ThemeId) {
-  if (themeId === "dark-orange") {
-    return {
-      isDark: true,
-      bgHex: 0x0e0f12,
-      shellTint: 0x26282e,
-      backShellTint: 0x222429,
-      accentHex: 0xe87b24,
-      accentCss: "#e87b24",
-      ink: "#f4f0e8",
-      subInk: "rgba(244, 240, 232, 0.72)",
-      muted: "rgba(244, 240, 232, 0.44)",
-      line: "rgba(244, 240, 232, 0.22)",
-      keyLight: 0xffecd6,
-      fillLight: 0xe87b24,
-    };
-  }
-  if (themeId === "dark-blue") {
-    return {
-      isDark: true,
-      bgHex: 0x09101b,
-      shellTint: 0x1b283d,
-      backShellTint: 0x182336,
-      accentHex: 0x38bdf8,
-      accentCss: "#38bdf8",
-      ink: "#e6f1ff",
-      subInk: "rgba(230, 241, 255, 0.74)",
-      muted: "rgba(230, 241, 255, 0.44)",
-      line: "rgba(56, 189, 248, 0.25)",
-      keyLight: 0xe0f2fe,
-      fillLight: 0x38bdf8,
-    };
-  }
-  return {
-    isDark: false,
-    bgHex: 0xeae5e1,
-    shellTint: 0xffffff,
-    backShellTint: 0xf7f5f0,
-    accentHex: 0xc4833d,
-    accentCss: "#9b6b36",
-    ink: "#141613",
-    subInk: "rgba(20, 22, 19, 0.68)",
-    muted: "rgba(20, 22, 19, 0.42)",
-    line: "rgba(20, 22, 19, 0.24)",
-    keyLight: 0xfff4e6,
-    fillLight: 0xdbeafe,
-  };
+  return getCabinetPalette(themeId);
 }
 
 const smooth = (t: number) => {

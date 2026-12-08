@@ -1,8 +1,12 @@
 @import "tailwindcss";
 
+/* ============================================================================
+   9-Theme Architecture (3 Refined Originals + 6 Distinct Material Personalities)
+   ============================================================================ */
+
+/* 1. 原典灰 (Light Original · 暖灰纸 · 赭石) */
 :root,
 [data-theme="light"] {
-  /* Light Serene Functional Palette (RhineLabUI / ignoredone.space inspired) */
   --rl-bg: #eceae4;
   --rl-rail: #e5e2db;
   --rl-surface: #f5f3ee;
@@ -17,8 +21,8 @@
   --rl-accent-soft: rgba(155, 107, 54, 0.11);
   --rl-signal: #141613;
   --rl-signal-ink: #f5f3ee;
-  --rl-grid: rgba(20, 22, 19, 0.032);
-  --rl-glow: rgba(255, 255, 255, 0.45);
+  --rl-grid: rgba(20, 22, 19, 0.035);
+  --rl-glow: rgba(255, 255, 255, 0.48);
   --rl-hatch: rgba(20, 22, 19, 0.075);
   --rl-shadow: rgba(20, 22, 19, 0.08);
   --rl-cursor-flow: rgba(20, 22, 19, 0.65);
@@ -26,9 +30,9 @@
   --rl-thumb-hover: #9e998e;
 }
 
+/* 2. 黑曜橙 (Dark Obsidian + Tactical Rhine Orange) */
 [data-theme="dark-orange"] {
   color-scheme: dark;
-  /* Dark Obsidian + Tactical Rhine Orange */
   --rl-bg: #0b0d11;
   --rl-rail: #0e1117;
   --rl-surface: #12151c;
@@ -43,8 +47,8 @@
   --rl-accent-soft: rgba(255, 107, 26, 0.14);
   --rl-signal: #ff6b1a;
   --rl-signal-ink: #0b0d11;
-  --rl-grid: rgba(255, 107, 26, 0.032);
-  --rl-glow: rgba(255, 107, 26, 0.08);
+  --rl-grid: rgba(255, 107, 26, 0.035);
+  --rl-glow: rgba(255, 107, 26, 0.09);
   --rl-hatch: rgba(255, 107, 26, 0.14);
   --rl-shadow: rgba(0, 0, 0, 0.55);
   --rl-cursor-flow: rgba(255, 107, 26, 0.85);
@@ -52,42 +56,217 @@
   --rl-thumb-hover: #ff6b1a;
 }
 
+/* 3. 深空青 (Deep Space Observatory — Frosted Glass + Starlight Cyan) */
 [data-theme="dark-blue"] {
   color-scheme: dark;
-  /* Deep Space Observatory — Frosted Glass + Starlight Cyan */
   --rl-bg: #060b14;
-  --rl-rail: rgba(11, 18, 34, 0.85);
-  --rl-surface: rgba(15, 23, 42, 0.72);
-  --rl-surface-soft: rgba(22, 33, 58, 0.65);
-  --rl-field: rgba(8, 14, 28, 0.85);
-  --rl-ink: #e4eefb;
-  --rl-ink-2: #b8cae2;
-  --rl-muted: #768ba8;
-  --rl-line: rgba(148, 163, 184, 0.18);
-  --rl-line-strong: rgba(56, 189, 248, 0.4);
+  --rl-rail: rgba(11, 18, 34, 0.88);
+  --rl-surface: rgba(15, 23, 42, 0.78);
+  --rl-surface-soft: rgba(22, 33, 58, 0.7);
+  --rl-field: rgba(8, 14, 28, 0.86);
+  --rl-ink: #e8f1fc;
+  --rl-ink-2: #c2d3e8;
+  --rl-muted: #8095b3;
+  --rl-line: rgba(148, 163, 184, 0.22);
+  --rl-line-strong: rgba(56, 189, 248, 0.45);
   --rl-accent: #38bdf8;
-  --rl-accent-soft: rgba(56, 189, 248, 0.14);
+  --rl-accent-soft: rgba(56, 189, 248, 0.15);
   --rl-signal: #38bdf8;
   --rl-signal-ink: #060b14;
-  --rl-grid: rgba(56, 189, 248, 0.03);
-  --rl-glow: rgba(56, 189, 248, 0.11);
+  --rl-grid: rgba(56, 189, 248, 0.032);
+  --rl-glow: rgba(56, 189, 248, 0.12);
   --rl-hatch: rgba(56, 189, 248, 0.14);
-  --rl-shadow: rgba(2, 6, 23, 0.6);
+  --rl-shadow: rgba(2, 6, 23, 0.62);
   --rl-cursor-flow: rgba(56, 189, 248, 0.85);
   --rl-thumb: #1e2d47;
   --rl-thumb-hover: #38bdf8;
 }
 
-/* Theme-specific surface & geometry personalities */
-[data-theme="dark-orange"] .rl-panel {
-  border-top: 2px solid rgba(255, 107, 26, 0.38);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 107, 26, 0.08);
+/* 4. 白匣 (Optical Crystal — Translucent Acrylic + Hover Unfog) */
+[data-theme="crystal"] {
+  --rl-bg: #eaf0f6;
+  --rl-rail: rgba(244, 248, 252, 0.76);
+  --rl-surface: rgba(255, 255, 255, 0.66);
+  --rl-surface-soft: rgba(241, 246, 252, 0.58);
+  --rl-field: rgba(255, 255, 255, 0.84);
+  --rl-ink: #0f172a;
+  --rl-ink-2: #334155;
+  --rl-muted: #64748b;
+  --rl-line: rgba(148, 163, 184, 0.34);
+  --rl-line-strong: rgba(37, 99, 235, 0.42);
+  --rl-accent: #2563eb;
+  --rl-accent-soft: rgba(37, 99, 235, 0.1);
+  --rl-signal: #0f172a;
+  --rl-signal-ink: #ffffff;
+  --rl-grid: rgba(37, 99, 235, 0.035);
+  --rl-glow: rgba(255, 255, 255, 0.85);
+  --rl-hatch: rgba(37, 99, 235, 0.08);
+  --rl-shadow: rgba(15, 23, 42, 0.07);
+  --rl-cursor-flow: rgba(37, 99, 235, 0.78);
+  --rl-thumb: #cbd5e1;
+  --rl-thumb-hover: #2563eb;
 }
 
+/* 5. 墨屏 (E-Ink Scholar — Matte Paper + Zero Glare + High Contrast) */
+[data-theme="eink"] {
+  --rl-bg: #f4f3ef;
+  --rl-rail: #eceae3;
+  --rl-surface: #faf9f5;
+  --rl-surface-soft: #f0efe9;
+  --rl-field: #ffffff;
+  --rl-ink: #111111;
+  --rl-ink-2: #2b2b2b;
+  --rl-muted: #5a5a56;
+  --rl-line: #b8b6ae;
+  --rl-line-strong: #111111;
+  --rl-accent: #111111;
+  --rl-accent-soft: rgba(17, 17, 17, 0.08);
+  --rl-signal: #111111;
+  --rl-signal-ink: #faf9f5;
+  --rl-grid: rgba(17, 17, 17, 0.025);
+  --rl-glow: transparent;
+  --rl-hatch: rgba(17, 17, 17, 0.1);
+  --rl-shadow: transparent;
+  --rl-cursor-flow: rgba(17, 17, 17, 0.85);
+  --rl-thumb: #a3a199;
+  --rl-thumb-hover: #111111;
+}
+
+/* 6. 示波器 (Amber CRT — Phosphor Glow + Scanline + Tactile Keys) */
+[data-theme="amber-crt"] {
+  color-scheme: dark;
+  --rl-bg: #0b0905;
+  --rl-rail: #100d07;
+  --rl-surface: #151109;
+  --rl-surface-soft: #1c160c;
+  --rl-field: #080603;
+  --rl-ink: #fde6b0;
+  --rl-ink-2: #f3c974;
+  --rl-muted: #a67c35;
+  --rl-line: #3b2d14;
+  --rl-line-strong: #7c581c;
+  --rl-accent: #f5a623;
+  --rl-accent-soft: rgba(245, 166, 35, 0.14);
+  --rl-signal: #f5a623;
+  --rl-signal-ink: #0b0905;
+  --rl-grid: rgba(245, 166, 35, 0.038);
+  --rl-glow: rgba(245, 166, 35, 0.09);
+  --rl-hatch: rgba(245, 166, 35, 0.15);
+  --rl-shadow: rgba(0, 0, 0, 0.65);
+  --rl-cursor-flow: rgba(245, 166, 35, 0.9);
+  --rl-thumb: #473618;
+  --rl-thumb-hover: #f5a623;
+}
+
+/* 7. 导视牌 (Swiss Transit Grid — Exposed Black Rules + Signal Red-Orange) */
+[data-theme="swiss-grid"] {
+  --rl-bg: #f0f1ee;
+  --rl-rail: #e5e7e2;
+  --rl-surface: #ffffff;
+  --rl-surface-soft: #f5f6f3;
+  --rl-field: #ffffff;
+  --rl-ink: #0b0c0c;
+  --rl-ink-2: #242626;
+  --rl-muted: #5c6060;
+  --rl-line: #181a1a;
+  --rl-line-strong: #0b0c0c;
+  --rl-accent: #e53917;
+  --rl-accent-soft: rgba(229, 57, 23, 0.1);
+  --rl-signal: #0b0c0c;
+  --rl-signal-ink: #ffffff;
+  --rl-grid: rgba(11, 12, 12, 0.04);
+  --rl-glow: transparent;
+  --rl-hatch: rgba(229, 57, 23, 0.12);
+  --rl-shadow: rgba(11, 12, 12, 0.14);
+  --rl-cursor-flow: rgba(229, 57, 23, 0.85);
+  --rl-thumb: #8a8e8e;
+  --rl-thumb-hover: #e53917;
+}
+
+/* 8. 暗房 (Darkroom Silver — Warm Charcoal + Safelight Coral + Copper Trim) */
+[data-theme="darkroom"] {
+  color-scheme: dark;
+  --rl-bg: #14100e;
+  --rl-rail: #191411;
+  --rl-surface: #1e1815;
+  --rl-surface-soft: #261e1a;
+  --rl-field: #100c0b;
+  --rl-ink: #f3e9df;
+  --rl-ink-2: #d8c5b4;
+  --rl-muted: #988272;
+  --rl-line: #382c25;
+  --rl-line-strong: #6b5244;
+  --rl-accent: #e05a47;
+  --rl-accent-soft: rgba(224, 90, 71, 0.14);
+  --rl-signal: #e05a47;
+  --rl-signal-ink: #14100e;
+  --rl-grid: rgba(214, 174, 130, 0.03);
+  --rl-glow: rgba(224, 90, 71, 0.08);
+  --rl-hatch: rgba(224, 90, 71, 0.14);
+  --rl-shadow: rgba(0, 0, 0, 0.52);
+  --rl-cursor-flow: rgba(224, 90, 71, 0.85);
+  --rl-thumb: #46372f;
+  --rl-thumb-hover: #e05a47;
+}
+
+/* 9. 苔藓 (Bio-Moss Cleanroom — Sage Glass + Organic Pills + Pipette Ticks) */
+[data-theme="bio-moss"] {
+  --rl-bg: #e8efea;
+  --rl-rail: #e2e8e4;
+  --rl-surface: rgba(247, 251, 248, 0.88);
+  --rl-surface-soft: #eef5f0;
+  --rl-field: #ffffff;
+  --rl-ink: #13221c;
+  --rl-ink-2: #2e4a3e;
+  --rl-muted: #607b6f;
+  --rl-line: #c4d6cc;
+  --rl-line-strong: #7aa894;
+  --rl-accent: #2b8a6b;
+  --rl-accent-soft: rgba(43, 138, 107, 0.11);
+  --rl-signal: #1b5e48;
+  --rl-signal-ink: #f7fbf8;
+  --rl-grid: rgba(43, 138, 107, 0.035);
+  --rl-glow: rgba(167, 243, 208, 0.24);
+  --rl-hatch: rgba(43, 138, 107, 0.1);
+  --rl-shadow: rgba(19, 34, 28, 0.07);
+  --rl-cursor-flow: rgba(43, 138, 107, 0.78);
+  --rl-thumb: #aec4b8;
+  --rl-thumb-hover: #2b8a6b;
+}
+
+/* ============================================================================
+   Theme-Specific Surface, Geometry & Material Personalities
+   ============================================================================ */
+
+/* 1. 原典灰: 装订线压痕 + 纸面定位点 */
+[data-theme="light"] .rl-panel {
+  border-left: 2px solid rgba(155, 107, 54, 0.48);
+}
+
+[data-theme="light"] .rhine-grid-bg {
+  background-image:
+    radial-gradient(ellipse at 50% 0%, var(--rl-glow), transparent 65%),
+    radial-gradient(circle, rgba(20, 22, 19, 0.12) 1px, transparent 1px),
+    linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 40px 40px, 40px 40px, 40px 40px;
+}
+
+/* 2. 黑曜橙: 顶部战术压条 + 悬停高光边 */
+[data-theme="dark-orange"] .rl-panel {
+  border-top: 2px solid rgba(255, 107, 26, 0.44);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 107, 26, 0.1);
+}
+
+[data-theme="dark-orange"] .rl-card-interactive:hover {
+  box-shadow: 0 0 0 1px rgba(255, 107, 26, 0.45), 0 10px 24px rgba(0, 0, 0, 0.55);
+}
+
+/* 3. 深空青: 双色星云 + 通透毛玻璃 + 6px圆角 */
 [data-theme="dark-blue"] .rhine-grid-bg {
   background-image:
-    radial-gradient(ellipse at 18% 12%, rgba(56, 189, 248, 0.13), transparent 52%),
-    radial-gradient(ellipse at 85% 88%, rgba(99, 102, 241, 0.1), transparent 55%),
+    radial-gradient(ellipse at 18% 12%, rgba(56, 189, 248, 0.15), transparent 52%),
+    radial-gradient(ellipse at 85% 88%, rgba(99, 102, 241, 0.12), transparent 55%),
     linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
     linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
   background-size: 100% 100%, 100% 100%, 44px 44px, 44px 44px;
@@ -95,8 +274,8 @@
 
 [data-theme="dark-blue"] .rl-panel {
   border-radius: 6px;
-  backdrop-filter: blur(14px);
-  box-shadow: 0 10px 32px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  background-color: rgba(15, 23, 42, 0.88);
+  box-shadow: 0 10px 32px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(186, 230, 253, 0.14);
 }
 
 [data-theme="dark-blue"] .rl-panel-cross {
@@ -109,8 +288,196 @@
   border-radius: 6px;
 }
 
-/* Hide OS cursor globally so only the RhineLab reticle is shown */
-*, *::before, *::after {
+/* 4. 白匣: 多层光学玻璃 + 环纹底衬 + 悬停去雾变清晰 */
+[data-theme="crystal"] .rhine-grid-bg {
+  background-image:
+    radial-gradient(circle at 76% 24%, rgba(59, 130, 246, 0.08), transparent 45%),
+    radial-gradient(circle at 22% 80%, rgba(14, 165, 233, 0.07), transparent 42%),
+    linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+}
+
+[data-theme="crystal"] .rl-panel {
+  background-color: rgba(255, 255, 255, 0.84);
+  box-shadow:
+    0 6px 24px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+}
+
+[data-theme="crystal"] .rl-card-interactive {
+  opacity: 0.9;
+  filter: saturate(0.92);
+}
+
+[data-theme="crystal"] .rl-card-interactive:hover {
+  opacity: 1;
+  filter: saturate(1.08);
+  background-color: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 10px 28px rgba(37, 99, 235, 0.12), inset 0 1px 0 #ffffff;
+}
+
+[data-theme="crystal"] .rl-panel-cross {
+  transform: rotate(45deg);
+  color: var(--rl-accent);
+  opacity: 0.55;
+}
+
+/* 5. 墨屏: 零阴影零反光 + 纸张点纹 + 黑底贴边导航 + 直尺进度 */
+[data-theme="eink"] .rhine-grid-bg {
+  background-image: radial-gradient(rgba(17, 17, 17, 0.045) 0.75px, transparent 0.75px);
+  background-size: 6px 6px;
+}
+
+[data-theme="eink"] .rl-panel {
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  border-color: #111111;
+}
+
+[data-theme="eink"] .rl-panel-cross {
+  display: none;
+}
+
+[data-theme="eink"] .wb-nav-item[data-active="true"] {
+  background: #111111;
+  color: #faf9f5;
+}
+
+[data-theme="eink"] .rhine-progress-stripes {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.45) 0,
+    rgba(255, 255, 255, 0.45) 2px,
+    transparent 2px,
+    transparent 8px
+  );
+  animation: none !important;
+}
+
+/* 6. 示波器: 扫描横纹 + 荧光余晖 + 实体按键按压感 */
+[data-theme="amber-crt"] .rhine-grid-bg {
+  background-image:
+    radial-gradient(ellipse at 50% 50%, transparent 56%, rgba(0, 0, 0, 0.52) 100%),
+    repeating-linear-gradient(
+      0deg,
+      rgba(245, 166, 35, 0.032) 0px,
+      rgba(245, 166, 35, 0.032) 1px,
+      transparent 1px,
+      transparent 3px
+    ),
+    linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 3px, 40px 40px, 40px 40px;
+}
+
+[data-theme="amber-crt"] .rl-panel {
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(245, 166, 35, 0.14);
+}
+
+[data-theme="amber-crt"] .font-mono-tech {
+  text-shadow: 0 0 8px rgba(245, 166, 35, 0.28);
+}
+
+[data-theme="amber-crt"] button:active {
+  transform: translateY(1px);
+}
+
+/* 7. 导视牌: 1.5px实黑骨架 + 强制零圆角 + 立体硬投影 */
+[data-theme="swiss-grid"] .rl-panel {
+  border-width: 1.5px;
+  border-color: #0b0c0c;
+  border-radius: 0 !important;
+  box-shadow: 3px 3px 0 rgba(11, 12, 12, 0.88);
+}
+
+[data-theme="swiss-grid"] .rhine-chamfer,
+[data-theme="swiss-grid"] .rhine-chamfer-sm,
+[data-theme="swiss-grid"] button,
+[data-theme="swiss-grid"] input {
+  border-radius: 0 !important;
+}
+
+[data-theme="swiss-grid"] .wb-nav-item[data-active="true"] {
+  border-left: 4px solid #e53917;
+  font-weight: 700;
+}
+
+[data-theme="swiss-grid"] ::-webkit-scrollbar-thumb {
+  border-radius: 0;
+}
+
+/* 8. 暗房: 暖光看片台 + 4px微圆角 + 铜金内描边 */
+[data-theme="darkroom"] .rhine-grid-bg {
+  background-image:
+    radial-gradient(ellipse at 50% 18%, rgba(224, 90, 71, 0.09), transparent 58%),
+    radial-gradient(ellipse at 50% 100%, rgba(214, 174, 130, 0.06), transparent 50%),
+    linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 40px 40px, 40px 40px;
+}
+
+[data-theme="darkroom"] .rl-panel {
+  border-radius: 4px;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(214, 174, 130, 0.14);
+}
+
+[data-theme="darkroom"] .rl-card-interactive:hover {
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), inset 0 -2px 0 rgba(224, 90, 71, 0.7);
+}
+
+[data-theme="darkroom"] .rhine-chamfer,
+[data-theme="darkroom"] .rhine-chamfer-sm {
+  clip-path: none;
+  border-radius: 4px;
+}
+
+/* 9. 苔藓: 洁净室双态分区 + 有机微圆角 + 移液管分格刻度 + 舒缓呼吸 */
+[data-theme="bio-moss"] .rhine-grid-bg {
+  background-image:
+    radial-gradient(ellipse at 72% 20%, rgba(167, 243, 208, 0.34), transparent 58%),
+    linear-gradient(to right, var(--rl-grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--rl-grid) 1px, transparent 1px);
+  background-size: 100% 100%, 44px 44px, 44px 44px;
+}
+
+[data-theme="bio-moss"] .rl-panel {
+  border-radius: 10px;
+  background-color: rgba(247, 251, 248, 0.94);
+  box-shadow: 0 4px 18px rgba(19, 34, 28, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="bio-moss"] .rl-panel-cross {
+  display: none;
+}
+
+[data-theme="bio-moss"] .rhine-chamfer,
+[data-theme="bio-moss"] .rhine-chamfer-sm {
+  clip-path: none;
+  border-radius: 10px;
+}
+
+[data-theme="bio-moss"] .rhine-progress-stripes {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.42) 0,
+    rgba(255, 255, 255, 0.42) 8px,
+    transparent 8px,
+    transparent 12px
+  );
+}
+
+[data-theme="bio-moss"][data-motion-decor="true"] .rhine-breathe,
+[data-theme="bio-moss"][data-motion-decor="true"] .rhine-ping {
+  animation-duration: 5.5s;
+}
+
+/* Hide OS cursor only when the RhineLab reticle plugin is active */
+[data-rhine-cursor="true"],
+[data-rhine-cursor="true"] *,
+[data-rhine-cursor="true"] *::before,
+[data-rhine-cursor="true"] *::after {
   cursor: none !important;
 }
 
@@ -247,10 +614,10 @@ body {
   top: 0;
   bottom: 0;
   left: 0;
-  width: 36%;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.34), transparent);
-  opacity: 0.8;
-  animation: rhine-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  width: 42%;
+  background: linear-gradient(90deg, transparent, var(--rl-accent), transparent);
+  opacity: 0.92;
+  animation: rhine-sweep 1.9s cubic-bezier(0.22, 1, 0.36, 1) infinite;
 }
 
 @keyframes rhine-progress-flow {
@@ -463,6 +830,12 @@ body[data-detached-workbench="true"] .app-navigation {
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--rl-thumb-hover);
+}
+
+/* Long PPT list off-screen rendering skip */
+.slide-card-perf {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 250px;
 }
 
 @media (prefers-reduced-motion: reduce) {

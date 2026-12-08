@@ -4,6 +4,7 @@ import { RhineHeaderTelemetry, RhinePanelFrame, RhineSelect, RhineToggle } from 
 import { BOOT_INTRO_MODE_KEY, type BootIntroMode } from "./RhineBootIntro";
 import { TechTooltip } from "./TechTooltip";
 import type { ThemeMode } from "../App";
+import { THEME_REGISTRY } from "../themeRegistry";
 import type { AppUpdateState } from "../store/useStudioStore";
 
 interface SettingsViewProps {
@@ -35,6 +36,7 @@ interface SettingsViewProps {
   onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
   onApplyAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
   onRestartAppUpdate: () => Promise<void>;
+  onReplayOnboarding?: () => void;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -66,6 +68,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onCheckAppUpdate,
   onApplyAppUpdate,
   onRestartAppUpdate,
+  onReplayOnboarding,
 }) => {
   const [tokenCopied, setTokenCopied] = useState(false);
   const [diagResult, setDiagResult] = useState<any>(null);
@@ -73,16 +76,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [backupResult, setBackupResult] = useState<{ path: string; size_bytes: number; file_count: number } | null>(null);
   const [backupLoading, setBackupLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [updateRepo, setUpdateRepo] = useState<string>("");
-  const [updateBranch, setUpdateBranch] = useState<string>("main");
   const [updateMirror, setUpdateMirror] = useState<string>("");
   const [updateConfigSaved, setUpdateConfigSaved] = useState(false);
+  const [customLlmModelMode, setCustomLlmModelMode] = useState(false);
+
+  const llmPresets = [
+    {
+      id: "dashscope",
+      label: "阿里云百炼（通义千问 · 推荐）",
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      models: [
+        { value: "qwen3.5-flash", label: "qwen3.5-flash（极速高性价比 · 默认）" },
+        { value: "qwen3.5-plus", label: "qwen3.5-plus（综合笔记最强）" },
+        { value: "qwen-max", label: "qwen-max（旗舰深度推理）" },
+        { value: "qwen-vl-max", label: "qwen-vl-max（强视觉看图问 AI）" },
+      ],
+    },
+    {
+      id: "deepseek",
+      label: "DeepSeek（深度求索）",
+      baseUrl: "https://api.deepseek.com/v1",
+      models: [
+        { value: "deepseek-chat", label: "deepseek-chat（DeepSeek-V3）" },
+        { value: "deepseek-reasoner", label: "deepseek-reasoner（DeepSeek-R1）" },
+      ],
+    },
+    {
+      id: "siliconflow",
+      label: "硅基流动（SiliconFlow）",
+      baseUrl: "https://api.siliconflow.cn/v1",
+      models: [
+        { value: "Qwen/Qwen2.5-72B-Instruct", label: "Qwen2.5-72B-Instruct" },
+        { value: "deepseek-ai/DeepSeek-V3", label: "DeepSeek-V3" },
+        { value: "deepseek-ai/DeepSeek-R1", label: "DeepSeek-R1" },
+      ],
+    },
+    {
+      id: "zhipu",
+      label: "智谱清言（BigModel）",
+      baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+      models: [
+        { value: "glm-4-flash", label: "glm-4-flash（免费高速）" },
+        { value: "glm-4-plus", label: "glm-4-plus（高精推理）" },
+      ],
+    },
+    {
+      id: "openai",
+      label: "OpenAI / 兼容中转",
+      baseUrl: "https://api.openai.com/v1",
+      models: [
+        { value: "gpt-4o-mini", label: "gpt-4o-mini" },
+        { value: "gpt-4o", label: "gpt-4o" },
+        { value: "gpt-4.1", label: "gpt-4.1" },
+      ],
+    },
+    {
+      id: "custom",
+      label: "自定义兼容接口（Ollama / 其他）",
+      baseUrl: "",
+      models: [],
+    },
+  ];
+
+  const matchedLlmPreset =
+    llmPresets.find((p) => p.baseUrl && config?.llm?.base_url?.trim() === p.baseUrl) ??
+    llmPresets[llmPresets.length - 1];
+  const presetModelValues = matchedLlmPreset.models.map((m) => m.value);
+  const currentLlmModel = config?.llm?.model ?? "";
+  const isCustomLlmModel =
+    customLlmModelMode ||
+    matchedLlmPreset.id === "custom" ||
+    (Boolean(currentLlmModel) && !presetModelValues.includes(currentLlmModel));
 
   useEffect(() => {
-    setUpdateRepo(config?.update?.repo || "");
-    setUpdateBranch(config?.update?.branch || "main");
     setUpdateMirror(config?.update?.mirror_prefix || "");
-  }, [config?.update?.repo, config?.update?.branch, config?.update?.mirror_prefix]);
+  }, [config?.update?.mirror_prefix]);
 
   const handleSaveUpdateConfig = async () => {
     setActionError(null);
@@ -90,15 +158,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       await saveConfigPatch((c) => ({
         ...c,
         update: {
-          repo: updateRepo.trim(),
-          branch: updateBranch.trim() || "main",
+          ...(c?.update || {}),
           mirror_prefix: updateMirror.trim(),
         },
       }));
       setUpdateConfigSaved(true);
       setTimeout(() => setUpdateConfigSaved(false), 1800);
     } catch {
-      setActionError("保存更新仓库配置失败，请检查引擎连接。");
+      setActionError("保存更新加速配置失败，请检查引擎连接。");
     }
   };
   const [bootIntroMode, setBootIntroMode] = useState<BootIntroMode>(() => {
@@ -157,11 +224,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
-  const themeChoices: { id: ThemeMode; label: string; desc: string }[] = [
-    { id: "light", label: "浅色安宁", desc: "暖灰纸面 · 赭石" },
-    { id: "dark-orange", label: "深色橙黑", desc: "黑曜石 · 莱茵橙" },
-    { id: "dark-blue", label: "深色蓝黑", desc: "午夜蓝 · 精密青" },
-  ];
+  const themeChoices = THEME_REGISTRY;
 
   return (
     <div className="space-y-5">
@@ -178,9 +241,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Appearance & Motion Preferences */}
       <RhinePanelFrame className="p-6">
-        <div className="mb-3.5 flex items-center gap-2 border-b border-[var(--rl-line)] pb-2.5 text-sm font-bold text-[var(--rl-ink)]">
-          <Palette className="h-4 w-4 text-[var(--rl-accent)]" />
-          <span>界面风格与机能动效</span>
+        <div className="mb-3.5 flex items-center justify-between gap-2 border-b border-[var(--rl-line)] pb-2.5 text-sm font-bold text-[var(--rl-ink)]">
+          <div className="flex items-center gap-2">
+            <Palette className="h-4 w-4 text-[var(--rl-accent)]" />
+            <span>界面风格与机能动效</span>
+          </div>
+          {onReplayOnboarding && (
+            <button
+              type="button"
+              onClick={onReplayOnboarding}
+              className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+            >
+              重播新手引导
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
@@ -195,16 +269,27 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     key={t.id}
                     type="button"
                     onClick={() => setTheme(t.id)}
-                    className={`border px-3 py-2 text-left transition-all ${
+                    className={`border px-2.5 py-2 text-left transition-all ${
                       active
                         ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
                         : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
                     }`}
                   >
-                    <div className="text-xs font-bold">{t.label}</div>
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-xs font-bold">{t.label}</span>
+                      <span className="flex items-center gap-0.5" aria-hidden="true">
+                        {t.swatches.map((hex, i) => (
+                          <span
+                            key={i}
+                            className="h-2 w-2 border border-black/20"
+                            style={{ backgroundColor: hex }}
+                          />
+                        ))}
+                      </span>
+                    </div>
                     <div
-                      className={`mt-0.5 text-[10px] ${
-                        active ? "opacity-80" : "text-[var(--rl-muted)]"
+                      className={`mt-1 text-[10px] ${
+                        active ? "opacity-85" : "text-[var(--rl-muted)]"
                       }`}
                     >
                       {t.desc}
@@ -334,9 +419,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="space-y-4 border-t border-[var(--rl-line)] pt-4">
               {/* 1) 文字总结 LLM API */}
               <div className="space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-bold text-[var(--rl-ink)]">
-                  <Sparkles className="h-4 w-4 text-[var(--rl-accent)]" />
-                  <TechTooltip termKey="unified_ai">文字总结大模型 (LLM API)</TechTooltip>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-bold text-[var(--rl-ink)]">
+                    <Sparkles className="h-4 w-4 text-[var(--rl-accent)]" />
+                    <TechTooltip termKey="unified_ai">文字总结大模型 (LLM API)</TechTooltip>
+                  </div>
+                  <RhineSelect
+                    value={matchedLlmPreset.id}
+                    onChange={(pid) => {
+                      const next = llmPresets.find((p) => p.id === pid) ?? llmPresets[0];
+                      setCustomLlmModelMode(next.id === "custom");
+                      if (next.id === "custom") return;
+                      saveConfigPatch((c) => ({
+                        ...c,
+                        llm: {
+                          ...c.llm,
+                          base_url: next.baseUrl,
+                          model: next.models[0]?.value ?? c.llm.model,
+                        },
+                      }));
+                    }}
+                    options={llmPresets.map((p) => ({ value: p.id, label: p.label }))}
+                    className="w-72 max-w-full"
+                    menuClassName="right-0 left-auto w-72"
+                  />
                 </div>
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <input
@@ -347,15 +453,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     placeholder="LLM Base URL"
                     className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
                   />
+                  {matchedLlmPreset.models.length > 0 ? (
+                    <RhineSelect
+                      value={isCustomLlmModel ? "__custom__" : currentLlmModel}
+                      onChange={(val) => {
+                        if (val === "__custom__") {
+                          setCustomLlmModelMode(true);
+                          return;
+                        }
+                        setCustomLlmModelMode(false);
+                        saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, model: val } }));
+                      }}
+                      options={[
+                        ...matchedLlmPreset.models,
+                        { value: "__custom__", label: "自定义其他模型名..." },
+                      ]}
+                      className="w-full font-mono-tech"
+                    />
+                  ) : (
+                    <input
+                      value={config.llm.model}
+                      onChange={(e) =>
+                        saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, model: e.target.value } }))
+                      }
+                      placeholder="输入模型名 (如 qwen3.5-plus / llama3)"
+                      className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                    />
+                  )}
+                </div>
+                {matchedLlmPreset.models.length > 0 && isCustomLlmModel && (
                   <input
                     value={config.llm.model}
                     onChange={(e) =>
                       saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, model: e.target.value } }))
                     }
-                    placeholder="总结模型 (如 qwen3.5-plus / deepseek-chat)"
-                    className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+                    placeholder="输入自定义模型名称 (如 qwen3-235b-a22b)"
+                    className="w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
                   />
-                </div>
+                )}
                 <div className="flex gap-2">
                   <input
                     type="password"
@@ -744,7 +879,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => void onCheckAppUpdate(updateRepo, updateBranch, updateMirror)}
+                onClick={() => void onCheckAppUpdate(undefined, undefined, updateMirror)}
                 disabled={appUpdate.status === "checking" || appUpdate.status === "updating"}
                 className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 text-xs font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] disabled:opacity-50"
               >
@@ -754,7 +889,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {appUpdate.hasUpdate && appUpdate.status !== "ready_restart" && (
                 <button
                   type="button"
-                  onClick={() => void onApplyAppUpdate(updateRepo, updateBranch, updateMirror)}
+                  onClick={() => void onApplyAppUpdate(undefined, undefined, updateMirror)}
                   disabled={appUpdate.status === "updating"}
                   className="flex h-8 items-center gap-1.5 border border-[var(--rl-signal)] bg-[var(--rl-signal)] px-3 text-xs font-bold text-[var(--rl-signal-ink)] hover:opacity-90 disabled:opacity-50"
                 >
@@ -775,68 +910,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className={`grid grid-cols-1 gap-3 ${appUpdate.mode === "packaged" ? "md:grid-cols-1" : "md:grid-cols-3"}`}>
+          {appUpdate.mode !== "packaged" && (
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                GitHub 仓库（用户名/仓库名）
+                可选下载加速前缀（留空则直连，源码模式生效）
               </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  value={updateRepo}
-                  onChange={(e) => setUpdateRepo(e.target.value)}
-                  placeholder="例如：jingyao233/yanhe-study-studio"
+                  value={updateMirror}
+                  onChange={(e) => setUpdateMirror(e.target.value)}
+                  placeholder="例如：https://ghproxy.net/"
                   className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
                 />
-                {appUpdate.mode === "packaged" && (
-                  <button
-                    type="button"
-                    onClick={handleSaveUpdateConfig}
-                    className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-                  >
-                    {updateConfigSaved ? "已保存" : "保存"}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={handleSaveUpdateConfig}
+                  className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                >
+                  {updateConfigSaved ? "已保存" : "保存"}
+                </button>
               </div>
             </div>
-            {appUpdate.mode !== "packaged" && (
-              <>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                    源码同步分支（源码模式）
-                  </label>
-                  <input
-                    type="text"
-                    value={updateBranch}
-                    onChange={(e) => setUpdateBranch(e.target.value)}
-                    placeholder="main"
-                    className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                    可选 GitHub 加速前缀（留空直连）
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={updateMirror}
-                      onChange={(e) => setUpdateMirror(e.target.value)}
-                      placeholder="例如：https://ghproxy.net/"
-                      className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleSaveUpdateConfig}
-                      className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-                    >
-                      {updateConfigSaved ? "已保存" : "保存"}
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
+          )}
 
           <div
             className={`border px-3 py-2 text-xs ${

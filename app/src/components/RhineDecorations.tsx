@@ -77,7 +77,7 @@ export const RhinePanelFrame: React.FC<{
       : "bg-[var(--rl-surface)] text-[var(--rl-ink)] border-[var(--rl-line)] shadow-[0_1px_3px_var(--rl-shadow)]";
 
   return (
-    <div className={`rl-panel relative border transition-all duration-200 ${base} ${className}`}>
+    <div className={`rl-panel relative border transition-colors duration-150 ${base} ${className}`}>
       <span className="rl-panel-cross pointer-events-none absolute -left-1.5 -top-2 font-mono-tech text-[10px] leading-none text-[var(--rl-line-strong)] transition-colors duration-300">
         +
       </span>
@@ -311,7 +311,7 @@ export const RhineHeaderTelemetry: React.FC<{
       <span className="rhine-ping absolute inset-0 rounded-full bg-[var(--rl-accent)]" />
       <span className="relative h-1.5 w-1.5 rounded-full bg-[var(--rl-accent)]" />
     </span>
-    <span className="rhine-telemetry-sweep h-[2px] w-10 bg-[var(--rl-line)]" />
+    <span className="rhine-telemetry-sweep h-[2px] w-14 bg-[var(--rl-line)]" />
     <span className="font-mono-tech text-[9.5px] tracking-[0.18em] text-[var(--rl-muted)]">
       {label}
     </span>

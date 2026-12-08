@@ -1,6 +1,6 @@
-import React from "react";
+import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { FileVideo, Globe, ListChecks, Play, ShieldCheck } from "lucide-react";
+import { ChevronDown, FileVideo, Globe, ListChecks, Play, ShieldCheck } from "lucide-react";
 import { RhineCheckbox, RhinePanelFrame, RhineReticle, RhineRollingDigits } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import { TelemetryProgressPanel, type TelemetryEvent } from "../TelemetryProgressPanel";
@@ -107,6 +107,93 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
 }) => {
   const enterTransition = (delay: number) =>
     motionDecor ? { duration: 0.24, delay, ease: SERENE_EASE } : { duration: 0 };
+
+  const [optionalImportOpen, setOptionalImportOpen] = useState(false);
+  const hasOptionalImports = Boolean(localSlidesPath.trim() || uploadedTranscript.trim());
+  const optionalImportCount = (localSlidesPath.trim() ? 1 : 0) + (uploadedTranscript.trim() ? 1 : 0);
+
+  const renderOptionalImportDropdown = (
+    slidesLabel: string,
+    transcriptLabel: string
+  ) => (
+    <div className="border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/50">
+      <button
+        type="button"
+        onClick={() => setOptionalImportOpen((v) => !v)}
+        className="flex w-full items-center justify-between px-3 py-2 text-xs font-medium text-[var(--rl-ink-2)] transition-colors hover:text-[var(--rl-ink)]"
+      >
+        <span className="flex items-center gap-2">
+          <span>可选：导入老师课件 / 本地逐字稿</span>
+          {hasOptionalImports && (
+            <span className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-1.5 py-0.5 font-mono-tech text-[10px] text-[var(--rl-accent)]">
+              已选 {optionalImportCount} 项
+            </span>
+          )}
+        </span>
+        <ChevronDown
+          className={`h-3.5 w-3.5 text-[var(--rl-muted)] transition-transform ${
+            optionalImportOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
+          }`}
+        />
+      </button>
+      {optionalImportOpen && (
+        <div className="grid grid-cols-1 gap-3 border-t border-[var(--rl-line)] p-3 md:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
+              {slidesLabel}
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={localSlidesPath}
+                onChange={(e) => setLocalSlidesPath(e.target.value)}
+                placeholder="支持 .pdf / .pptx / 图片"
+                className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const picked = await window.yanheDesktop?.pickFile([
+                    { name: "Slides / PDF", extensions: ["pdf", "pptx", "ppt", "png", "jpg", "jpeg", "webp"] },
+                  ]);
+                  if (picked) setLocalSlidesPath(picked);
+                }}
+                className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                选择
+              </button>
+            </div>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
+              <TechTooltip termKey="local_transcript_upload">
+                {transcriptLabel}
+              </TechTooltip>
+            </label>
+            <div className="flex gap-2">
+              <input
+                value={uploadedTranscript}
+                onChange={(e) => setUploadedTranscript(e.target.value)}
+                placeholder="支持 .txt / .srt / .json"
+                className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={async () => {
+                  const picked = await window.yanheDesktop?.pickFile([
+                    { name: "Transcript", extensions: ["txt", "srt", "json"] },
+                  ]);
+                  if (picked) setUploadedTranscript(picked);
+                }}
+                className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                选择
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="grid grid-cols-12 gap-5">
@@ -368,58 +455,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-                    导入老师课件（可选，跳过视频抽帧）
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={localSlidesPath}
-                      onChange={(e) => setLocalSlidesPath(e.target.value)}
-                      placeholder="支持 .pdf / .pptx / 图片"
-                      className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-                    />
-                    <button
-                      onClick={async () => {
-                        const picked = await window.yanheDesktop?.pickFile([
-                          { name: "Slides / PDF", extensions: ["pdf", "pptx", "ppt", "png", "jpg", "jpeg", "webp"] },
-                        ]);
-                        if (picked) setLocalSlidesPath(picked);
-                      }}
-                      className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-                    >
-                      选择
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-                    <TechTooltip termKey="local_transcript_upload">
-                      导入本地逐字稿（可选，免重复转写）
-                    </TechTooltip>
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={uploadedTranscript}
-                      onChange={(e) => setUploadedTranscript(e.target.value)}
-                      placeholder="支持 .txt / .srt / .json"
-                      className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-                    />
-                    <button
-                      onClick={async () => {
-                        const picked = await window.yanheDesktop?.pickFile([
-                          { name: "Transcript", extensions: ["txt", "srt", "json"] },
-                        ]);
-                        if (picked) setUploadedTranscript(picked);
-                      }}
-                      className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-                    >
-                      选择
-                    </button>
-                  </div>
-                </div>
-              </div>
+              {renderOptionalImportDropdown("导入老师课件（可选，跳过视频抽帧）", "导入本地逐字稿（可选，免重复转写）")}
 
               <div className="flex justify-end pt-1">
                 <button
@@ -600,56 +636,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                   </button>
                 </div>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-                    本地课件（可选，跳过视频抽帧）
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={localSlidesPath}
-                      onChange={(e) => setLocalSlidesPath(e.target.value)}
-                      placeholder="支持 .pdf / .pptx / 图片"
-                      className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-                    />
-                    <button
-                      onClick={async () => {
-                        const picked = await window.yanheDesktop?.pickFile([
-                          { name: "Slides / PDF", extensions: ["pdf", "pptx", "ppt", "png", "jpg", "jpeg", "webp"] },
-                        ]);
-                        if (picked) setLocalSlidesPath(picked);
-                      }}
-                      className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-                    >
-                      选择
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-                    本地逐字稿（可选，免重复转写）
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      value={uploadedTranscript}
-                      onChange={(e) => setUploadedTranscript(e.target.value)}
-                      placeholder="支持 .txt / .srt / .json"
-                      className="min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-                    />
-                    <button
-                      onClick={async () => {
-                        const picked = await window.yanheDesktop?.pickFile([
-                          { name: "Transcript", extensions: ["txt", "srt", "json"] },
-                        ]);
-                        if (picked) setUploadedTranscript(picked);
-                      }}
-                      className="shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-3 py-2 text-xs font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-                    >
-                      选择
-                    </button>
-                  </div>
-                </div>
-              </div>
+              {renderOptionalImportDropdown("本地课件（可选，跳过视频抽帧）", "本地逐字稿（可选，免重复转写）")}
               <div className="flex justify-end">
                 <button
                   onClick={handleRunPipeline}

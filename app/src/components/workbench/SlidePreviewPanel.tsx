@@ -389,7 +389,9 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
               setDropTargetSlideId(null);
               void handleReorderSlide(sl.slide_id);
             }}
-            className={`group cursor-grab border p-2.5 transition-all active:cursor-grabbing ${
+            className={`group cursor-grab border p-2.5 transition-colors active:cursor-grabbing ${
+              idx >= 2 ? "slide-card-perf " : ""
+            }${
               dragSlideId === sl.slide_id
                 ? "opacity-45 border-[var(--rl-accent)]"
                 : dropTargetSlideId === sl.slide_id
@@ -405,82 +407,80 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                   `${sessionDetail.session_dir}\\slides\\${sl.image}`
                 )}&v=${slideImgVer}`}
                 alt={sl.slide_id}
+                loading={idx >= 2 ? "lazy" : "eager"}
+                decoding="async"
                 onClick={() => setLightboxIndex(idx)}
                 className="aspect-video w-full cursor-zoom-in object-contain transition-opacity hover:opacity-95"
               />
-              <TechTooltip compact label="放大看高清大图">
-                <button
-                  type="button"
-                  aria-label="放大看高清大图"
-                  onClick={() => setLightboxIndex(idx)}
-                  className="absolute right-1.5 bottom-1.5 flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-bg)]/85 px-1.5 py-0.5 text-[10px] text-[var(--rl-ink)] opacity-0 backdrop-blur-sm transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
-                >
-                  <Maximize2 className="h-2.5 w-2.5" /> 放大
-                </button>
-              </TechTooltip>
+              <button
+                type="button"
+                aria-label="放大看高清大图"
+                title="放大看高清大图"
+                onClick={() => setLightboxIndex(idx)}
+                className="absolute right-1.5 bottom-1.5 flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-bg)]/90 px-1.5 py-0.5 text-[10px] text-[var(--rl-ink)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+              >
+                <Maximize2 className="h-2.5 w-2.5" /> 放大
+              </button>
             </div>
             <div className="mt-2 flex items-center justify-between font-mono-tech text-[11px]">
-              <TechTooltip termKey="slide_four_way_link">
-                <button
-                  onClick={() => onSelectSlide(idx + 1)}
-                  className="flex items-center gap-2 text-[var(--rl-ink-2)] transition-colors hover:text-[var(--rl-accent)]"
-                >
-                  <span className="bg-[var(--rl-surface-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-ink)]">
-                    #{String(idx + 1).padStart(2, "0")}
-                  </span>
-                  <span>
-                    {sl.slide_id}
-                    {sl.segments[0] ? ` · ${Math.round(sl.segments[0].start_sec)}s` : ""}
-                  </span>
-                </button>
-              </TechTooltip>
+              <button
+                onClick={() => onSelectSlide(idx + 1)}
+                title="四方联动：点击跳转到对应播放时间与笔记"
+                className="flex items-center gap-2 text-[var(--rl-ink-2)] transition-colors hover:text-[var(--rl-accent)]"
+              >
+                <span className="bg-[var(--rl-surface-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-ink)]">
+                  #{String(idx + 1).padStart(2, "0")}
+                </span>
+                <span>
+                  {sl.slide_id}
+                  {sl.segments[0] ? ` · ${Math.round(sl.segments[0].start_sec)}s` : ""}
+                </span>
+              </button>
               <div className="flex items-center gap-1.5">
                 {onAskSlide && (
                   <button
                     type="button"
                     aria-label="针对本页 PPT 问 AI"
+                    title="针对本页 PPT 问 AI"
                     onClick={() => onAskSlide(sl.slide_id, `#${String(idx + 1).padStart(2, "0")} ${sl.slide_id}`)}
                     className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-accent)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
                   >
                     问 AI
                   </button>
                 )}
-                <TechTooltip termKey="slide_enhance">
+                <button
+                  aria-label="增强此页幻灯片对比度"
+                  title="增强此页幻灯片对比度"
+                  onClick={async () => {
+                    const ok = await onEnhanceSlide(sl.slide_id);
+                    if (ok) setSlideImgVer((v) => v + 1);
+                  }}
+                  className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                >
+                  增强
+                </button>
+                {idx < sessionDetail.slides.length - 1 && (
                   <button
-                    aria-label="增强此页幻灯片对比度"
+                    aria-label="合并此页与下一页幻灯片"
+                    title="合并此页与下一页幻灯片"
                     onClick={async () => {
-                      const ok = await onEnhanceSlide(sl.slide_id);
+                      const nextId = sessionDetail.slides[idx + 1].slide_id;
+                      const ok = await onMergeSlides(sl.slide_id, nextId);
                       if (ok) setSlideImgVer((v) => v + 1);
                     }}
                     className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
                   >
-                    增强
+                    合并
                   </button>
-                </TechTooltip>
-                {idx < sessionDetail.slides.length - 1 && (
-                  <TechTooltip termKey="slide_merge">
-                    <button
-                      aria-label="合并此页与下一页幻灯片"
-                      onClick={async () => {
-                        const nextId = sessionDetail.slides[idx + 1].slide_id;
-                        const ok = await onMergeSlides(sl.slide_id, nextId);
-                        if (ok) setSlideImgVer((v) => v + 1);
-                      }}
-                      className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
-                    >
-                      合并
-                    </button>
-                  </TechTooltip>
                 )}
-                <TechTooltip compact label="删除此页幻灯片">
-                  <button
-                    aria-label="删除此页幻灯片"
-                    onClick={() => void onDeleteSlide(sl.slide_id)}
-                    className="text-[var(--rl-line-strong)] opacity-60 transition-all group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red-600"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                  </button>
-                </TechTooltip>
+                <button
+                  aria-label="删除此页幻灯片"
+                  title="删除此页幻灯片"
+                  onClick={() => void onDeleteSlide(sl.slide_id)}
+                  className="text-[var(--rl-line-strong)] opacity-60 transition-colors group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
           </div>

@@ -23,9 +23,11 @@ import { SettingsView } from "./components/SettingsView";
 import { ModulesView } from "./components/ModulesView";
 import { CommandPalette, type CommandAction } from "./components/CommandPalette";
 import { RhineBootIntro } from "./components/RhineBootIntro";
+import { RhineOnboardingModal, shouldShowOnboarding } from "./components/RhineOnboardingModal";
 import { OverviewConsole } from "./components/overview/OverviewConsole";
 import { CourseArchiveView } from "./components/archive/CourseArchiveView";
 import { ENGINE_URL, useStudioStore, type ThemeMode, type Tier } from "./store/useStudioStore";
+import { THEME_REGISTRY, getNextThemeMode, getThemeMeta } from "./themeRegistry";
 
 export type { ThemeMode };
 
@@ -71,6 +73,7 @@ export default function App() {
   );
   const [cmdOpen, setCmdOpen] = useState(false);
   const [kgOpen, setKgOpen] = useState(false);
+  const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
   const [archiveViewMode, setArchiveViewModeState] = useState<"cabinet" | "grid">(() => {
     try {
       const saved = localStorage.getItem("yanhe_archive_view_mode");
@@ -94,6 +97,12 @@ export default function App() {
   const rhineFxEnabled = store.isPluginEnabled("rhine-fx");
 
   useEffect(() => {
+    if (!rhineFxEnabled && shouldShowOnboarding()) {
+      setOnboardingOpen(true);
+    }
+  }, [rhineFxEnabled]);
+
+  useEffect(() => {
     if (!cabinet3dEnabled && archiveViewMode === "cabinet") {
       setArchiveViewModeState("grid");
     }
@@ -101,6 +110,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.motionDecor = String(rhineFxEnabled && store.motionDecor);
+    document.documentElement.dataset.rhineCursor = String(rhineFxEnabled);
   }, [rhineFxEnabled, store.motionDecor]);
 
   useEffect(() => {
@@ -152,8 +162,19 @@ export default function App() {
   return (
     <MotionConfig reducedMotion="user">
       <div className="rhine-grid-bg flex h-screen w-screen flex-col overflow-hidden border border-[var(--rl-line)] text-[var(--rl-ink)]">
-        {rhineFxEnabled && <RhineBootIntro />}
+        {rhineFxEnabled && (
+          <RhineBootIntro
+            onComplete={() => {
+              if (shouldShowOnboarding()) setOnboardingOpen(true);
+            }}
+          />
+        )}
         {rhineFxEnabled && <RhineCursor />}
+        <RhineOnboardingModal
+          open={onboardingOpen}
+          onClose={() => setOnboardingOpen(false)}
+          onNavigateTier={(t) => store.setTier(t)}
+        />
 
         {/* Top Light Serene Header */}
         <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-[var(--rl-line)] bg-[var(--rl-bg)]/90 px-5 backdrop-blur-md">
@@ -186,15 +207,12 @@ export default function App() {
             </TechTooltip>
             <TechTooltip termKey="setting_theme_mode">
               <button
-                onClick={() =>
-                  store.setTheme((prev) =>
-                    prev === "light" ? "dark-orange" : prev === "dark-orange" ? "dark-blue" : "light"
-                  )
-                }
+                onClick={() => store.setTheme((prev) => getNextThemeMode(prev))}
                 className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+                title={`当前：${getThemeMeta(store.theme).label}（点击切换下一套）`}
               >
                 <Sun className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
-                <span>{store.theme === "light" ? "浅色" : store.theme === "dark-orange" ? "橙黑" : "蓝黑"}</span>
+                <span>{getThemeMeta(store.theme).shortLabel}</span>
               </button>
             </TechTooltip>
 
@@ -303,14 +321,21 @@ export default function App() {
                 </div>
               </div>
               <TechTooltip termKey="local_first">
-                <div className="flex items-center gap-2 text-xs font-medium text-[var(--rl-ink)]">
-                  <FolderOpen className="h-4 w-4 text-[var(--rl-accent)]" />
-                  <span className="font-mono-tech">download/</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => void window.yanheDesktop?.openPath(store.downloadRoot)}
+                  title={`点击打开文件夹：${store.downloadRoot}`}
+                  className="group w-full border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2 text-left transition-colors hover:border-[var(--rl-accent)]"
+                >
+                  <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--rl-ink)]">
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--rl-accent)]" />
+                    <span className="font-mono-tech">download/</span>
+                  </div>
+                  <div className="mt-1 break-all font-mono-tech text-[10px] leading-relaxed text-[var(--rl-muted)] group-hover:text-[var(--rl-ink-2)]">
+                    {store.downloadRoot}
+                  </div>
+                </button>
               </TechTooltip>
-              <div className="truncate font-mono-tech text-[10px] text-[var(--rl-muted)]" title={store.downloadRoot}>
-                {store.downloadRoot}
-              </div>
               <div className="flex items-center justify-between pt-1 font-mono-tech text-[9px] tracking-[0.18em] text-[var(--rl-muted)]">
                 <span>POWERED BY <b className="text-[var(--rl-ink)]">RHINE LAB</b></span>
                 <span className="h-[3px] w-4 bg-[var(--rl-ink)]" />
@@ -321,7 +346,6 @@ export default function App() {
           {/* Full-bleed Viewport */}
           <main ref={mainRef} className="flex-1 overflow-y-auto p-6">
             <Suspense fallback={<div className="py-12 text-center font-mono-tech text-xs text-[var(--rl-muted)]">LOADING MODULE...</div>}>
-              <AnimatePresence mode="wait">
                 {store.tier === "overview" && (
                 <OverviewConsole
                   nowStr={nowStr}
@@ -407,10 +431,9 @@ export default function App() {
               {store.tier === "workbench" && (
                 <motion.div
                   key="workbench"
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: sereneEase }}
+                  transition={{ duration: 0.12, ease: sereneEase }}
                   className="h-full"
                 >
                   <WorkbenchView
@@ -457,10 +480,9 @@ export default function App() {
               {store.tier === "schedule" && (
                 <motion.div
                   key="schedule"
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: sereneEase }}
+                  transition={{ duration: 0.12, ease: sereneEase }}
                   className="h-full"
                 >
                   <ScheduleView
@@ -486,10 +508,9 @@ export default function App() {
               {store.tier === "modules" && (
                 <motion.div
                   key="modules"
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: sereneEase }}
+                  transition={{ duration: 0.12, ease: sereneEase }}
                 >
                   <ModulesView
                     plugins={store.plugins}
@@ -504,10 +525,9 @@ export default function App() {
               {store.tier === "settings" && (
                 <motion.div
                   key="settings"
-                  initial={{ opacity: 0, y: 10 }}
+                  initial={{ opacity: 0, y: 4 }}
                   animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -6 }}
-                  transition={{ duration: 0.24, ease: sereneEase }}
+                  transition={{ duration: 0.12, ease: sereneEase }}
                 >
                   <SettingsView
                     engineUrl={ENGINE_URL}
@@ -538,10 +558,10 @@ export default function App() {
                     onCheckAppUpdate={store.handleCheckAppUpdate}
                     onApplyAppUpdate={store.handleApplyAppUpdate}
                     onRestartAppUpdate={store.handleRestartAfterUpdate}
+                    onReplayOnboarding={() => setOnboardingOpen(true)}
                   />
                 </motion.div>
               )}
-              </AnimatePresence>
             </Suspense>
           </main>
         </div>
@@ -564,11 +584,18 @@ export default function App() {
               },
               {
                 id: "act-theme",
-                label: "切换界面主题（浅色 / 橙黑 / 蓝黑）",
+                label: "切换下一套界面皮肤",
                 group: "系统工具",
-                onSelect: () =>
-                  store.setTheme((t) => (t === "light" ? "dark-orange" : t === "dark-orange" ? "dark-blue" : "light")),
+                hint: getThemeMeta(store.theme).label,
+                onSelect: () => store.setTheme((t) => getNextThemeMode(t)),
               },
+              ...THEME_REGISTRY.map((t) => ({
+                id: `act-theme-${t.id}`,
+                label: `皮肤：${t.label}（${t.desc}）`,
+                group: "界面皮肤",
+                hint: store.theme === t.id ? "当前" : t.isDark ? "暗色" : "亮色",
+                onSelect: () => store.setTheme(t.id),
+              })),
               {
                 id: "act-ics",
                 label: "导出课程规划为系统日历 (.ics)",

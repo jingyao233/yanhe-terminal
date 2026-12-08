@@ -1,6 +1,6 @@
 # 项目体检与架构地图（ARCHITECTURE.md）
 
-> 最近更新：2026-12-08（完成 GitHub 公开仓库上线、A+B 双模应用内一键更新，以及 PyInstaller 独立引擎 + electron-builder Windows 安装包打包适配）
+> 最近更新：2026-12-08（完成品牌规范化命名「延河终端」、纯几何机能风图标、极简一键安装、A+B 双模应用内更新、LLM 厂商/模型预选、课件逐字稿折叠导入、左下角路径全显直达、流动扫描状态条、6 步精细新手引导，以及 9 套差异化界面皮肤系统）
 > 架构状态：**已完成全部三层架构重构、全局数据中枢打通、4 大核心算法优化、阶段 4~5 全量功能与实测清零，以及阶段 6 莱茵机能风 UI 深度对齐。**
 
 ---
@@ -18,12 +18,12 @@
 ### 2. 前端界面（位于 `app/src/`）
 | 层级 / 文件 | 负责的工作（大白话） |
 | :--- | :--- |
-| **【数据中枢层】**<br>`store/useStudioStore.ts` | **前端统一状态大管家**：收拢全部全局状态、后端请求函数（拉流/批量/本地处理/删改/改名/排序/导出/密钥/配置）、四方时间锚点联动（`jumpToTime` / `jumpToSlide`）、任务流程勾选与已归档识别，以及 WebSocket 实时进度监听。 |
+| **【数据中枢层】**<br>`store/useStudioStore.ts`<br>`themeRegistry.ts` | **前端统一状态大管家 & 皮肤注册表**：`useStudioStore.ts` 收拢全部全局状态、后端请求函数（拉流/批量/本地处理/删改/改名/排序/导出/密钥/配置）、四方时间锚点联动（`jumpToTime` / `jumpToSlide`）、任务流程勾选与已归档识别，以及 WebSocket 实时进度监听；`themeRegistry.ts` 集中管理 9 套差异化皮肤的名称、色板与 3D 展柜材质参数（原典灰、黑曜橙、深空青、白匣、墨屏、示波器、导视牌、暗房、苔藓）。 |
 | **【主外壳】**<br>`App.tsx`（已瘦身至 ~310 行） | **轻量外壳**：只负责顶部窗体栏、左侧导航栏、按菜单切换页面、快捷键命令面板与知识图谱弹窗挂载。 |
 | **【总览控制台】**<br>`components/overview/OverviewConsole.tsx` | **任务控制台**：顶部横幅（含遥测信号微柱、平稳刻度导轨与实时脉冲）、`RhineRollingDigits` 机械滚动时钟与动效统计卡片、单节拉流/批量队列（自动规整识别已归档课次并跑完即撤勾）/本地直通三大输入框、双层进度条面板（当前课次 + 总队列）、最近课程快速跳转。 |
 | **【课程档案库】**<br>`components/archive/CourseArchiveView.tsx`<br>`components/archive/CourseGridView.tsx`<br>`components/CourseCassetteCabinet.tsx` | **课程档案页**：`CourseArchiveView` 负责在“3D 唱片展柜”和“网格卡片（`CourseGridView`）”之间切换展示；`CourseCassetteCabinet` 支持悬停单卡微抬起、滚轮反向切课/拖拽浏览与机械滚动编号；`CourseGridView` 支持跨课程拖拽转移、课程/课次拖拽排序与真实文件夹重命名。 |
 | **【学习工作台】**<br>`components/WorkbenchView.tsx`（已瘦身至 ~260 行）<br>`components/workbench/WorkbenchToolbar.tsx`<br>`components/workbench/SlidePreviewPanel.tsx`<br>`components/workbench/AskAiPanel.tsx`<br>`components/workbench/NoteEditorPanel.tsx`<br>`components/workbench/TranscriptPanel.tsx`<br>`components/workbench/VideoPlayerPanel.tsx` | **工作台容器与 6 大独立面板**：`WorkbenchView` 负责 6 个模块的顺序、S/M/L 尺寸切换、本地布局持久化（`yanhe_workbench_layout_v2`，默认 PPT 6格 + 笔记 6格齐平并排）、一键预设与「同步滚动」三方调度；`WorkbenchToolbar` 收拢导出菜单与 `热词 (N) ▾` 浮层；`SlidePreviewPanel` 支持 PPT 预览（悬停才显 `问 AI`）、高清大图灯箱（支持滚轮与左右点击切页）、穿插播放合并后的完整课堂嵌入视频；`AskAiPanel` 支持多轮问答历史与快捷提问；`NoteEditorPanel` 默认“预览”大屏阅读并支持全宽「放大/还原」；`TranscriptPanel`、`VideoPlayerPanel` 各自独立。 |
-| **【其余独立页面与小组件】**<br>`ScheduleView.tsx` / `SettingsView.tsx` / `ModulesView.tsx` / `StudyToolboxPanel.tsx` / `RichNotePreview.tsx` / `KnowledgeAndSearchModal.tsx` / `TelemetryProgressPanel.tsx` / `CommandPalette.tsx` / `SketchPadModal.tsx` / `TechTooltip.tsx` / `Rhine*` | 分别负责课程规划、系统设置（含开屏频控与动效开关）、微内核模块联动中心、`StudyToolboxPanel` 复习工具箱、`RichNotePreview`（支持 Mermaid、ECharts、交互动画、3D 模型、KaTeX 公式、表格与 Callout）、全库检索与知识图谱、进度条面板、命令面板、手绘白板、全站分级悬停解释框，以及 `RhineDecorations`（`RhineCheckbox`、`RhineSelect`、`RhineRollingDigits`、`RhineHeaderTelemetry`）、6 形态双层光学 `RhineCursor`、三段式授权 `RhineBootIntro`。 |
+| **【其余独立页面与小组件】**<br>`ScheduleView.tsx` / `SettingsView.tsx` / `ModulesView.tsx` / `StudyToolboxPanel.tsx` / `RichNotePreview.tsx` / `KnowledgeAndSearchModal.tsx` / `TelemetryProgressPanel.tsx` / `CommandPalette.tsx` / `SketchPadModal.tsx` / `TechTooltip.tsx` / `Rhine*` | 分别负责课程规划、系统设置（含开屏频控、动效开关、LLM 厂商/模型预选及 A+B 双模应用内更新面板）、微内核模块联动中心、`StudyToolboxPanel` 复习工具箱、`RichNotePreview`（支持 Mermaid、ECharts、交互动画、3D 模型、KaTeX 公式、表格与 Callout）、全库检索与知识图谱、进度条面板、命令面板、手绘白板、全站分级悬停解释框，以及 `RhineDecorations`（`RhineCheckbox`、`RhineSelect`、`RhineRollingDigits`、`RhineHeaderTelemetry` 流动扫描状态条）、6 形态双层光学 `RhineCursor`、三段式授权 `RhineBootIntro` 与 6 步精细新手引导 `RhineOnboardingModal`。 |
 
 ### 3. 后端引擎（位于 `app/engine/src/yanhe_engine/`）
 | 层级 / 文件 | 负责的工作（大白话） |
