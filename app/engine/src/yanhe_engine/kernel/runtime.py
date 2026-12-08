@@ -62,7 +62,10 @@ class RuntimeContext:
     def __init__(self) -> None:
         download_root = _load_download_root()
         self.plugins_root = APP_ROOT / "plugins"
-        self.plugin_registry = PluginRegistry(self.plugins_root)
+        self.plugin_registry = PluginRegistry(
+            self.plugins_root,
+            state_file=DATA_ROOT / "plugins_state.json",
+        )
         self.bind_storage_root(download_root)
 
     def bind_storage_root(self, root: Path) -> None:

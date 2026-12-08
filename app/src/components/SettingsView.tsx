@@ -775,52 +775,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <div className={`grid grid-cols-1 gap-3 ${appUpdate.mode === "packaged" ? "md:grid-cols-1" : "md:grid-cols-3"}`}>
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
                 GitHub 仓库（用户名/仓库名）
               </label>
-              <input
-                type="text"
-                value={updateRepo}
-                onChange={(e) => setUpdateRepo(e.target.value)}
-                placeholder="例如：username/yanhe-study-studio"
-                className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                源码同步分支（源码模式）
-              </label>
-              <input
-                type="text"
-                value={updateBranch}
-                onChange={(e) => setUpdateBranch(e.target.value)}
-                placeholder="main"
-                className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                可选 GitHub 加速前缀（留空直连）
-              </label>
               <div className="flex gap-2">
                 <input
                   type="text"
-                  value={updateMirror}
-                  onChange={(e) => setUpdateMirror(e.target.value)}
-                  placeholder="例如：https://ghproxy.net/"
+                  value={updateRepo}
+                  onChange={(e) => setUpdateRepo(e.target.value)}
+                  placeholder="例如：jingyao233/yanhe-study-studio"
                   className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
                 />
-                <button
-                  type="button"
-                  onClick={handleSaveUpdateConfig}
-                  className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-                >
-                  {updateConfigSaved ? "已保存" : "保存"}
-                </button>
+                {appUpdate.mode === "packaged" && (
+                  <button
+                    type="button"
+                    onClick={handleSaveUpdateConfig}
+                    className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                  >
+                    {updateConfigSaved ? "已保存" : "保存"}
+                  </button>
+                )}
               </div>
             </div>
+            {appUpdate.mode !== "packaged" && (
+              <>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
+                    源码同步分支（源码模式）
+                  </label>
+                  <input
+                    type="text"
+                    value={updateBranch}
+                    onChange={(e) => setUpdateBranch(e.target.value)}
+                    placeholder="main"
+                    className="h-8 w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
+                    可选 GitHub 加速前缀（留空直连）
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={updateMirror}
+                      onChange={(e) => setUpdateMirror(e.target.value)}
+                      placeholder="例如：https://ghproxy.net/"
+                      className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleSaveUpdateConfig}
+                      className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                    >
+                      {updateConfigSaved ? "已保存" : "保存"}
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
           </div>
 
           <div

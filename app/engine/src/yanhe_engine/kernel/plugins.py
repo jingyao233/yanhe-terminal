@@ -25,17 +25,42 @@ class PluginManifest(BaseModel):
 class PluginRegistry:
     """Discovers and manages microkernel plugins from `plugins/`."""
 
-    def __init__(self, plugins_dir: Path) -> None:
+    def __init__(self, plugins_dir: Path, state_file: Path | None = None) -> None:
         self.plugins_dir = plugins_dir
+        self.state_file = state_file
         self._plugins: dict[str, PluginManifest] = {}
+
+    def _load_saved_states(self) -> dict[str, bool]:
+        if not self.state_file or not self.state_file.exists():
+            return {}
+        try:
+            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {str(k): bool(v) for k, v in raw.items()}
+        except Exception:
+            pass
+        return {}
+
+    def _save_states(self) -> None:
+        if not self.state_file:
+            return
+        self.state_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = {pid: p.enabled for pid, p in self._plugins.items()}
+        self.state_file.write_text(
+            json.dumps(payload, indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
 
     def scan(self) -> list[PluginManifest]:
         self._plugins.clear()
         if not self.plugins_dir.exists():
             return []
+        saved_states = self._load_saved_states()
         for manifest_path in sorted(self.plugins_dir.glob("*/manifest.json")):
             data = json.loads(manifest_path.read_text(encoding="utf-8"))
             manifest = PluginManifest.model_validate(data)
+            if manifest.id in saved_states:
+                manifest = manifest.model_copy(update={"enabled": saved_states[manifest.id]})
             self._plugins[manifest.id] = manifest
         return list(self._plugins.values())
 
@@ -52,7 +77,10 @@ class PluginRegistry:
         manifest = self._plugins[plugin_id]
         updated = manifest.model_copy(update={"enabled": enabled})
         self._plugins[plugin_id] = updated
-        manifest_path = self.plugins_dir / plugin_id / "manifest.json"
-        if manifest_path.exists():
-            manifest_path.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
+        if self.state_file is not None:
+            self._save_states()
+        else:
+            manifest_path = self.plugins_dir / plugin_id / "manifest.json"
+            if manifest_path.exists():
+                manifest_path.write_text(updated.model_dump_json(indent=2), encoding="utf-8")
         return updated

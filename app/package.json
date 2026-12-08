@@ -3,6 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "description": "延河课堂课程学习管理软件 — 正式版微内核桌面端",
+  "author": "景曜 <jingyao23333@163.com>",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/jingyao233/yanhe-study-studio.git"
+  },
   "main": "dist-electron/main.js",
   "type": "module",
   "scripts": {
