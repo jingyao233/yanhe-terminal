@@ -38,6 +38,8 @@ app/node_modules/
 app/engine/.venv/
 app/engine/venv/
 app/engine/build/
+app/engine/dist/
+app/engine/*.spec
 app/engine/*.egg-info/
 app/engine/src/*.egg-info/
 

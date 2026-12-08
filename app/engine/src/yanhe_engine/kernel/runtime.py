@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -17,12 +18,32 @@ from yanhe_engine.kernel.storage import LocalStore
 from yanhe_engine.kernel.study_tools import StudyJsonStore
 
 
+def _is_frozen() -> bool:
+    return bool(getattr(sys, "frozen", False))
+
+
 def _default_app_root() -> Path:
+    res_dir = os.environ.get("YANHE_RESOURCES_DIR", "").strip()
+    if res_dir:
+        return Path(res_dir).resolve()
+    if _is_frozen():
+        return Path(sys.executable).resolve().parent
     return Path(__file__).resolve().parents[4]
 
 
+def _default_data_root() -> Path:
+    data_dir = os.environ.get("YANHE_DATA_DIR", "").strip()
+    if data_dir:
+        return Path(data_dir).resolve()
+    if _is_frozen():
+        return (Path.home() / "Documents" / "YanheStudyStudio").resolve()
+    return _default_app_root()
+
+
 APP_ROOT = _default_app_root()
-_BOOTSTRAP_FILE = APP_ROOT / ".storage_root.json"
+DATA_ROOT = _default_data_root()
+DATA_ROOT.mkdir(parents=True, exist_ok=True)
+_BOOTSTRAP_FILE = DATA_ROOT / ".storage_root.json"
 
 
 def _load_download_root() -> Path:
@@ -34,7 +55,7 @@ def _load_download_root() -> Path:
                 return p
         except Exception:
             pass
-    return APP_ROOT / "download"
+    return DATA_ROOT / "download"
 
 
 class RuntimeContext:
