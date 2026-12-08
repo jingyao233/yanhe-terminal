@@ -617,6 +617,103 @@ ipcMain.handle("window:open-detached", async () => {
   return true;
 });
 
+ipcMain.handle("yanhe:fetch-token-via-login", async () => {
+  if (!mainWindow) return { canceled: true };
+
+  return await new Promise<{ canceled?: boolean; token?: string; error?: string }>((resolve) => {
+    let settled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    let clearedStaleOnce = false;
+
+    const finish = (res: { canceled?: boolean; token?: string; error?: string }) => {
+      if (settled) return;
+      settled = true;
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (!authWin.isDestroyed()) {
+        authWin.close();
+      }
+      resolve(res);
+    };
+
+    const authWin = new BrowserWindow({
+      parent: mainWindow ?? undefined,
+      width: 1120,
+      height: 760,
+      title: "延河课堂登录 — 登录成功后自动提取 Token 并保存",
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: "persist:bit-cas",
+        contextIsolation: true,
+        nodeIntegration: false,
+      },
+    });
+
+    const tryExtractToken = async () => {
+      if (settled || authWin.isDestroyed()) return;
+      const url = authWin.webContents.getURL();
+      if (!url.startsWith("https://www.yanhekt.cn") && !url.startsWith("https://yanhekt.cn")) {
+        return;
+      }
+      try {
+        const result = (await authWin.webContents.executeJavaScript(
+          `(() => {
+            try {
+              const raw = localStorage.getItem("auth");
+              if (!raw) return { status: "empty" };
+              const parsed = JSON.parse(raw);
+              const tok = String(parsed?.token || "").trim();
+              if (!tok || tok === "undefined" || tok === "null") return { status: "empty" };
+              const parts = tok.split(".");
+              if (parts.length === 3) {
+                try {
+                  const b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+                  const payload = JSON.parse(atob(b64));
+                  if (payload?.exp && payload.exp * 1000 < Date.now() + 60000) {
+                    return { status: "expired" };
+                  }
+                } catch {}
+              }
+              return { status: "ok", token: tok };
+            } catch {
+              return { status: "empty" };
+            }
+          })()`
+        )) as { status: string; token?: string };
+
+        if (result?.status === "ok" && result.token) {
+          finish({ token: result.token });
+        } else if (result?.status === "expired" && !clearedStaleOnce) {
+          clearedStaleOnce = true;
+          await authWin.webContents.executeJavaScript(
+            `localStorage.removeItem("auth"); location.reload();`
+          );
+        }
+      } catch {
+        // page may be navigating
+      }
+    };
+
+    authWin.on("closed", () => {
+      finish({ canceled: true });
+    });
+
+    authWin.webContents.on("did-finish-load", () => {
+      void tryExtractToken();
+    });
+
+    pollTimer = setInterval(() => {
+      void tryExtractToken();
+    }, 1200);
+
+    void authWin.loadURL("https://www.yanhekt.cn/").catch((err) => {
+      finish({ error: err?.message || String(err) });
+    });
+  });
+});
+
 ipcMain.handle("cas:import-bit-schedule", async () => {
   if (!mainWindow) return { canceled: true, items: [] };
 

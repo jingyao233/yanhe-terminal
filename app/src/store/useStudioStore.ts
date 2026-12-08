@@ -66,6 +66,9 @@ export function toFriendlyError(raw: unknown, fallback = "操作未完成，请�
   if (lower.includes("failed to fetch") || lower.includes("networkerror") || lower.includes("load failed")) {
     return "无法连接后台引擎，请确认后台服务正在运行";
   }
+  if (lower.includes("permission pre-flight rejected") || lower.includes("allowed=false")) {
+    return "延河课堂权限校验未通过（Token 可能已过期/未配置，或当前账号无权观看该课次），请前往「系统设置」重新保存延河课堂 Token 后重试";
+  }
   if (lower.includes("traceback") || /file\s+"[^"]+"/i.test(cleaned) || /[a-z]:\\[^\s]+/i.test(cleaned)) {
     const firstChineseLine = cleaned
       .split(/\r?\n/)
@@ -682,17 +685,20 @@ export function useStudioStore() {
     await refreshEngineState();
   };
 
-  const handleSaveToken = async () => {
-    if (!yanheToken.trim()) {
+  const handleSaveToken = async (tokenOverride?: string) => {
+    const raw = typeof tokenOverride === "string" ? tokenOverride : yanheToken;
+    const cleaned = raw.trim().replace(/^Bearer\s+/i, "").replace(/^['"]+|['"]+$/g, "").trim();
+    if (!cleaned) {
       notifyError("请先输入延河课堂登录凭证");
       return;
     }
+    setYanheToken(cleaned);
     const res = await requestJson(
       "/api/auth/yanhe",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: yanheToken }),
+        body: JSON.stringify({ token: cleaned }),
       },
       "保存延河课堂凭证失败"
     );

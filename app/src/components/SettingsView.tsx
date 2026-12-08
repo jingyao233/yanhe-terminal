@@ -17,7 +17,7 @@ interface SettingsViewProps {
   yanheToken: string;
   setYanheToken: (v: string) => void;
   hasSavedToken: boolean;
-  onSaveToken: () => Promise<void>;
+  onSaveToken: (tokenOverride?: string) => Promise<void>;
   llmApiKey: string;
   setLlmApiKey: (v: string) => void;
   modelKeyMasked: string;
@@ -71,6 +71,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onReplayOnboarding,
 }) => {
   const [tokenCopied, setTokenCopied] = useState(false);
+  const [fetchingToken, setFetchingToken] = useState(false);
   const [diagResult, setDiagResult] = useState<any>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [backupResult, setBackupResult] = useState<{ path: string; size_bytes: number; file_count: number } | null>(null);
@@ -97,8 +98,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       label: "DeepSeek（深度求索）",
       baseUrl: "https://api.deepseek.com/v1",
       models: [
-        { value: "deepseek-chat", label: "deepseek-chat（DeepSeek-V3）" },
-        { value: "deepseek-reasoner", label: "deepseek-reasoner（DeepSeek-R1）" },
+        { value: "deepseek-flash", label: "deepseek-flash（DeepSeek-V4.1-Flash · 默认）" },
+        { value: "deepseek-v4-pro", label: "deepseek-v4-pro（DeepSeek-V4-Pro · 深度推理）" },
       ],
     },
     {
@@ -398,34 +399,60 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               {hasSavedToken ? "已加密保存" : "未配置"}
             </span>
           </div>
-          <div className="flex items-center justify-between text-xs text-[var(--rl-muted)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--rl-muted)]">
             <TechTooltip termKey="yanhe_token">
               auth.token（保存后自动填入，无需重复填写）
             </TechTooltip>
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard.writeText(
-                  'JSON.parse(localStorage.getItem("auth") || "{}").token'
-                );
-                setTokenCopied(true);
-                setTimeout(() => setTokenCopied(false), 2000);
-              }}
-              className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-            >
-              {tokenCopied ? "已复制控制台代码 ✓" : "复制获取 Token 代码"}
-            </button>
+            <div className="flex items-center gap-2">
+              {window.yanheDesktop?.fetchYanheTokenViaLogin && (
+                <button
+                  type="button"
+                  disabled={fetchingToken}
+                  onClick={async () => {
+                    setFetchingToken(true);
+                    setActionError(null);
+                    try {
+                      const res = await window.yanheDesktop?.fetchYanheTokenViaLogin?.();
+                      if (res?.token) {
+                        setYanheToken(res.token);
+                        await onSaveToken(res.token);
+                      } else if (res?.error) {
+                        setActionError(`自动登录提取失败：${res.error}`);
+                      }
+                    } finally {
+                      setFetchingToken(false);
+                    }
+                  }}
+                  className="border border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)] disabled:opacity-50"
+                >
+                  {fetchingToken ? "正在等待登录..." : "一键登录自动提取"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard.writeText(
+                    '(() => { const t = JSON.parse(localStorage.getItem("auth") || "{}").token || ""; if (!t) return "未登录延河课堂"; try { copy(t); return "已复制纯净 Token，回软件粘贴即可"; } catch { return t; } })()'
+                  );
+                  setTokenCopied(true);
+                  setTimeout(() => setTokenCopied(false), 2000);
+                }}
+                className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                {tokenCopied ? "已复制控制台代码 ✓" : "复制手动代码"}
+              </button>
+            </div>
           </div>
           <div className="flex gap-2">
             <input
               type="password"
               value={yanheToken}
               onChange={(e) => setYanheToken(e.target.value)}
-              placeholder="粘贴 localStorage.auth.token"
+              placeholder="粘贴 localStorage.auth.token（或点击上方「一键登录自动提取」）"
               className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
             />
             <button
-              onClick={onSaveToken}
+              onClick={() => void onSaveToken()}
               className="bg-[var(--rl-signal)] px-4 py-2 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
             >
               保存
@@ -890,7 +917,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 v{appUpdate.localVersion}
               </span>
               <span className="border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[11px] text-[var(--rl-accent)]">
-                {appUpdate.mode === "packaged" ? "正式安装包 · 智能大小包" : "源码直通车模式"}
+                {appUpdate.mode === "packaged" ? "正式安装包模式" : "源码直通车模式"}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">

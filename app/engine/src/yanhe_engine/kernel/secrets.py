@@ -47,11 +47,19 @@ class SecretStore:
         self.secrets_file.write_bytes(token)
 
     def get_yanhe_token(self) -> str:
-        return str(self.load_all().get("yanhe_token", ""))
+        raw = str(self.load_all().get("yanhe_token", "")).strip()
+        return self._clean_yanhe_token(raw)
+
+    @staticmethod
+    def _clean_yanhe_token(token: str) -> str:
+        t = token.strip()
+        if t.lower().startswith("bearer "):
+            t = t[7:].strip()
+        return t.strip("'\"").strip()
 
     def set_yanhe_token(self, token: str) -> None:
         data = self.load_all()
-        data["yanhe_token"] = token.strip()
+        data["yanhe_token"] = self._clean_yanhe_token(token)
         self.save_all(data)
 
     def get_llm_api_key(self) -> str:

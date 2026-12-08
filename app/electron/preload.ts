@@ -9,6 +9,7 @@ contextBridge.exposeInMainWorld("yanheDesktop", {
   pickDirectory: () => ipcRenderer.invoke("dialog:pick-directory"),
   openPath: (targetPath: string) => ipcRenderer.invoke("shell:open-path", targetPath),
   importBitViaCas: () => ipcRenderer.invoke("cas:import-bit-schedule"),
+  fetchYanheTokenViaLogin: () => ipcRenderer.invoke("yanhe:fetch-token-via-login"),
   openDetachedWindow: () => ipcRenderer.invoke("window:open-detached"),
   getUpdateMode: () => ipcRenderer.invoke("app:get-update-mode"),
   checkPackagedUpdate: (repo?: string, mirrorPrefix?: string) =>

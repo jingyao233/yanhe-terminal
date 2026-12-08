@@ -984,11 +984,13 @@ def run_stage0(
                     or "Access denied"
                 )
                 raise Stage0AuthError(
-                    f"Permission pre-flight rejected (code={perm_code}): {perm_msg}"
+                    f"延河课堂权限校验未通过（状态码 {perm_code}：{perm_msg}），请检查登录 Token 是否有效或确认账号有权限观看该课次"
                 )
             perm_data = perm_json.get("data", perm_json)
             if isinstance(perm_data, Mapping) and perm_data.get("allowed") is False:
-                raise Stage0AuthError("Permission pre-flight rejected: allowed=False")
+                raise Stage0AuthError(
+                    "延河课堂权限校验未通过（Token 可能已过期/未配置，或当前账号无权观看该课次），请前往「系统设置」重新保存延河课堂 Token 后重试"
+                )
 
         # 2. Optional video play token request (tolerate 404 on minimal servers, fail on 401/403)
         vtok_path = "/v1/auth/video/token"

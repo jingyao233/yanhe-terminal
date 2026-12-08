@@ -170,9 +170,14 @@ def check_source_update(
             resp = client.get(release_api)
             if resp.status_code == 200:
                 rel = resp.json()
-                remote_ver = str(rel.get("tag_name") or "").strip().lstrip("vV")
+                tag_name = str(rel.get("tag_name") or "").strip()
+                remote_ver = tag_name.lstrip("vV")
                 notes = str(rel.get("body") or "").strip() or "GitHub 正式发布版本更新"
-                zip_url = str(rel.get("zipball_url") or f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip")
+                zip_url = (
+                    f"https://github.com/{target_repo}/archive/refs/tags/{tag_name}.zip"
+                    if tag_name
+                    else f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip"
+                )
                 if remote_ver:
                     has_update = is_newer_version(remote_ver, local_version)
                     return {

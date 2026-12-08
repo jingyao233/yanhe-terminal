@@ -46,6 +46,7 @@ declare global {
       pickDirectory: () => Promise<string | null>;
       openPath: (targetPath: string) => Promise<string>;
       importBitViaCas: () => Promise<{ canceled?: boolean; error?: string; items: any[] }>;
+      fetchYanheTokenViaLogin?: () => Promise<{ canceled?: boolean; token?: string; error?: string }>;
       openDetachedWindow?: () => Promise<boolean>;
       getUpdateMode?: () => Promise<{ mode: "source" | "packaged"; version: string }>;
       checkPackagedUpdate?: (
