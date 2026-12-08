@@ -1,6 +1,6 @@
 # 项目体检与架构地图（ARCHITECTURE.md）
 
-> 最近更新：2026-12-08（完成全站 UI 莱茵机能风深度审查与 4 阶段精修：保留机能风与全局光学准星，阅读区提至 14px + 最大行宽限制、AI 回答接入富文本渲染、文案与直角细节统一、工作台高度对齐与双栏窄屏自适应、动效开关全站收敛、拖拽高亮反馈与防静默中文报错）
+> 最近更新：2026-12-08（完成 GitHub 公开仓库上线、A+B 双模应用内一键更新，以及 PyInstaller 独立引擎 + electron-builder Windows 安装包打包适配）
 > 架构状态：**已完成全部三层架构重构、全局数据中枢打通、4 大核心算法优化、阶段 4~5 全量功能与实测清零，以及阶段 6 莱茵机能风 UI 深度对齐。**
 
 ---
@@ -29,7 +29,7 @@
 | 层级 / 文件 | 负责的工作（大白话） |
 | :--- | :--- |
 | **【接口接线层】**<br>`server.py`（已瘦身至 ~46 行）<br>`routers/system.py`<br>`routers/courses.py`<br>`routers/pipeline.py`<br>`routers/schedule.py` | **纯接发请求层**：`server.py` 只负责启动 FastAPI 和挂接 4 个分类路由与 WebSocket 入口；4 个路由文件只管收参数、返回结果，不亲自干删文件、算逻辑的脏活。 |
-| **【数据中枢与服务层】**<br>`kernel/runtime.py`<br>`kernel/progress.py`<br>`kernel/session_service.py`<br>`kernel/updater.py`<br>`kernel/config.py` / `storage.py` / `secrets.py` / `cache.py` / `schedule.py` / `study_tools.py` / `media_tools.py` / `handout.py` / `ecosystem.py` / `diagnostics.py` / `plugins.py` | **后端数据管家与业务服务**：`runtime.py` 统一管理配置、密钥、日程、错题本和插件实例；`storage.py` 管理本地目录、统一命名规范与课次自然时间排序；`progress.py` 统一广播实时进度；`updater.py` 负责源码直通车模式的 GitHub 版本比对、受保护替换与自动重编译；`session_service.py` 负责课次详情拼装（含 `video_clips`）、安全删改、转移课次、重校对、定向图文问 AI、教务导入等业务操作。 |
+| **【数据中枢与服务层】**<br>`kernel/runtime.py`<br>`kernel/progress.py`<br>`kernel/session_service.py`<br>`kernel/updater.py`<br>`cli_entry.py`<br>`kernel/config.py` / `storage.py` / `secrets.py` / `cache.py` / `schedule.py` / `study_tools.py` / `media_tools.py` / `handout.py` / `ecosystem.py` / `diagnostics.py` / `plugins.py` | **后端数据管家与业务服务**：`runtime.py` 统一管理配置、密钥、日程、错题本、插件实例及打包态可写数据目录；`storage.py` 管理本地目录、统一命名规范与课次自然时间排序；`progress.py` 统一广播实时进度；`updater.py` 负责源码直通车模式的 GitHub 版本比对、受保护替换与自动重编译；`cli_entry.py` 提供独立打包可执行入口；`plugins.py` 支持将模块开关持久化至可写状态文件 `plugins_state.json`；`session_service.py` 负责课次详情拼装（含 `video_clips`）、安全删改、转移课次、重校对、定向图文问 AI、教务导入等业务操作。 |
 | **【硬件与平台对接】**<br>`hardware/gpu.py`<br>`plugins/yanhe_bridge.py` & `yanhe_stage0/` | 显卡加速探测（CUDA / DirectML / CPU）；延河课堂接口校验与加密视频流下载合并（已支持本地完整视频验货缓存复用，避免重复下载）。 |
 | **【核心算法与流水线层】**<br>`pipeline/runner.py`（已瘦身至 ~290 行）<br>`pipeline/video_frames.py`<br>`pipeline/slide_extractor.py`<br>`pipeline/slide_importer.py`<br>`pipeline/asr_runner.py`<br>`pipeline/note_synthesizer.py`<br>`pipeline/ppt_filter.py` / `asr_engines.py` / `asr_cleanup.py` / `transcript_polish.py` / `model_hub.py`（含超长自动续写与分章独立精修）/ `proofreader.py` / `exporter.py` / `transcript_io.py` | **各司其职的流水线发动机**：`runner.py` 只负责总串联（先提 PPT 热词与当页词袋再带热词听写，含失败保留媒体现场与断点复用）；`video_frames.py` 专管自适应 PyAV 跳关键帧高速抽帧；`slide_extractor.py` 专管 PPT 判稳、断点续跑、认字前视觉指纹查重、OCR、嵌入视频按所属幻灯片合并切片；`asr_runner.py` 专管显卡 `BatchedInferencePipeline`（`int8_float16` · `batch_size=8`）高速批处理转写；`asr_cleanup.py` 含全课 `HotwordHomophoneCorrector` 与基于 `pypinyin` + `rapidfuzz` 的同时间段模糊音交叉纠错器 `SlideAlignedCorrector`；`model_hub.py` 负责基于真实时间窗的同屏 PPT 交叉印证校对与笔记知识点联想；`note_synthesizer.py` 专管多时间段精确上下文构建与本地笔记组装。 |
 

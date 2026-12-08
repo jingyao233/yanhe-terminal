@@ -20,6 +20,8 @@
    - **四方时间锚点联动**：视频进度、PPT 翻页、逐字稿高亮、笔记跳转四方点击即同步；支持框选或点选 PPT 直接向 AI 提问。
 5. **莱茵机能风桌面体验**
    - 提供浅色与双深色（暗橙 / 暗蓝）三套主题、3D 唱片展柜与网格双视图课程档案库、跨课程拖拽归档、全库检索与知识图谱。
+6. **应用内一键更新（A + B 双模自动识别）**
+   - 安装包模式自动通过 GitHub Releases 下载增量升级包并重启替换；源码模式自动拉取最新代码并重编译，严格保护本地课程数据与密钥。
 
 ---
 
@@ -42,29 +44,36 @@
 
 ---
 
-## 快速开始（Windows 本地运行）
+## 快速开始（Windows）
 
-### 1. 环境准备
+### 方式一：普通用户一键安装（推荐 · 零编程环境）
+1. 前往本仓库右侧 [**Releases（发行版）**](https://github.com/jingyao233/yanhe-study-studio/releases) 页面，下载最新版的 `延河课堂学习工作台 Setup x.x.x.exe`。
+2. 双击安装后即可直接打开使用（已内置后台引擎与基础依赖，无需手动安装 Python 或 Node.js）。
+3. 后续发布新版本时，在软件「系统设置 -> 应用版本与一键更新」中点击 **检查更新** 即可自动升级。
+
+### 方式二：开发者源码运行
+
+#### 1. 环境准备
 - **Node.js**：建议 18 及以上版本（用于前端与 Electron 外壳）
 - **Python**：`3.11` 或 `3.12`（暂不支持 3.13+，参见 `app/engine/pyproject.toml`）
 - **FFmpeg**：系统需可用（后端亦内置了 `static-ffmpeg` / `imageio-ffmpeg` 兜底）
 
-### 2. 安装前端与桌面端依赖
+#### 2. 安装前端与桌面端依赖
 ```bash
 cd app
 npm install
 ```
 
-### 3. 安装 Python 后端引擎依赖
+#### 3. 安装 Python 后端引擎依赖
 ```bash
 cd app/engine
 python -m venv .venv
 .venv\Scripts\activate
 pip install -e .
 ```
-> 如需跑单元测试与代码检查，可执行 `pip install -e ".[dev]"`。
+> 如需跑单元测试与代码检查，可执行 `pip install -e ".[dev]"`；如需自行打包独立引擎，可执行 `pip install -e ".[packaging]"`。
 
-### 4. 启动软件
+#### 4. 启动软件
 直接双击运行 `app/start_studio.bat`（首次启动会自动编译前端与外壳并拉起桌面窗口）；或者在 `app/` 目录下执行：
 ```bash
 npm run electron:build
