@@ -270,7 +270,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--rl-line)] pb-3">
         <div className="flex items-center gap-3">
           <span className="font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            04 // COURSE FOLDERS
+            04 // PLANNER
           </span>
           <h2 className="text-lg font-bold text-[var(--rl-ink)]">课程规划文件夹</h2>
           <RhineHeaderTelemetry label="PLANNER // ACTIVE" className="hidden sm:inline-flex" />

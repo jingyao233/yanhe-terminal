@@ -148,24 +148,41 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     matchedLlmPreset.id === "custom" ||
     (Boolean(currentLlmModel) && !presetModelValues.includes(currentLlmModel));
 
+  const mirrorPresets = [
+    { id: "direct", label: "GitHub 官方直连", prefix: "" },
+    { id: "ghfast", label: "ghfast.top 镜像加速（推荐）", prefix: "https://ghfast.top/" },
+    { id: "ghproxy", label: "ghproxy.net 镜像加速", prefix: "https://ghproxy.net/" },
+    { id: "ghproxy_com", label: "mirror.ghproxy.com 镜像", prefix: "https://mirror.ghproxy.com/" },
+  ];
+
   useEffect(() => {
-    setUpdateMirror(config?.update?.mirror_prefix || "");
+    const cfgMirror = config?.update?.mirror_prefix;
+    if (typeof cfgMirror === "string") {
+      setUpdateMirror(cfgMirror);
+      localStorage.setItem("yanhe_update_mirror", cfgMirror);
+    } else {
+      const saved = localStorage.getItem("yanhe_update_mirror") || "";
+      if (saved) setUpdateMirror(saved);
+    }
   }, [config?.update?.mirror_prefix]);
 
-  const handleSaveUpdateConfig = async () => {
+  const handleSaveUpdateConfig = async (mirrorVal = updateMirror) => {
     setActionError(null);
+    const trimmed = mirrorVal.trim();
+    localStorage.setItem("yanhe_update_mirror", trimmed);
     try {
       await saveConfigPatch((c) => ({
         ...c,
         update: {
           ...(c?.update || {}),
-          mirror_prefix: updateMirror.trim(),
+          mirror_prefix: trimmed,
         },
       }));
       setUpdateConfigSaved(true);
       setTimeout(() => setUpdateConfigSaved(false), 1800);
     } catch {
-      setActionError("保存更新加速配置失败，请检查引擎连接。");
+      setUpdateConfigSaved(true);
+      setTimeout(() => setUpdateConfigSaved(false), 1800);
     }
   };
   const [bootIntroMode, setBootIntroMode] = useState<BootIntroMode>(() => {
@@ -231,7 +248,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="flex items-center justify-between border-b border-[var(--rl-line)] pb-3.5">
         <div>
           <div className="flex items-center gap-3 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            <span>06 // SETTINGS</span>
+            <span>06 // CONFIG</span>
             <RhineHeaderTelemetry label="CONFIG // SYNCED" />
           </div>
           <h2 className="mt-0.5 text-xl font-bold text-[var(--rl-ink)]">系统设置与统一模型中心</h2>
@@ -873,7 +890,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 v{appUpdate.localVersion}
               </span>
               <span className="border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[11px] text-[var(--rl-accent)]">
-                {appUpdate.mode === "packaged" ? "正式安装包模式" : "源码直通车模式"}
+                {appUpdate.mode === "packaged" ? "正式安装包 · 智能大小包" : "源码直通车模式"}
               </span>
             </div>
             <div className="flex flex-wrap items-center gap-2">
@@ -910,29 +927,49 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          {appUpdate.mode !== "packaged" && (
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-[var(--rl-muted)]">
-                可选下载加速前缀（留空则直连，源码模式生效）
-              </label>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={updateMirror}
-                  onChange={(e) => setUpdateMirror(e.target.value)}
-                  placeholder="例如：https://ghproxy.net/"
-                  className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveUpdateConfig}
-                  className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-                >
-                  {updateConfigSaved ? "已保存" : "保存"}
-                </button>
-              </div>
+          <div>
+            <label className="mb-1.5 block text-[11px] font-semibold text-[var(--rl-muted)]">
+              下载镜像源（支持轻量界面小包与完整安装包，国内龟速时可切换）
+            </label>
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {mirrorPresets.map((m) => {
+                const active = updateMirror.trim() === m.prefix;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => {
+                      setUpdateMirror(m.prefix);
+                      void handleSaveUpdateConfig(m.prefix);
+                    }}
+                    className={`border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      active
+                        ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                        : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink-2)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                );
+              })}
             </div>
-          )}
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={updateMirror}
+                onChange={(e) => setUpdateMirror(e.target.value)}
+                placeholder="自定义镜像前缀（留空为官方直连），例如：https://ghfast.top/"
+                className="h-8 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 font-mono-tech text-xs text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+              />
+              <button
+                type="button"
+                onClick={() => void handleSaveUpdateConfig()}
+                className="h-8 shrink-0 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+              >
+                {updateConfigSaved ? "已保存" : "保存"}
+              </button>
+            </div>
+          </div>
 
           <div
             className={`border px-3 py-2 text-xs ${

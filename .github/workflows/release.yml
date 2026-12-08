@@ -44,5 +44,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           npm ci
+          node scripts/prepare-ui-bundle.mjs --write-base-hash
           npm run build
           npx electron-builder --win nsis --publish always
+          node scripts/prepare-ui-bundle.mjs --package-bundle
+          gh release upload "${{ github.ref_name }}" release/ui-bundle.zip release/ui-bundle.json --clobber

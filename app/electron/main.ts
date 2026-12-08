@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, dialog, shell } from "electron";
 import { autoUpdater } from "electron-updater";
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
 
@@ -156,7 +157,12 @@ function createWindow(): void {
   if (useDevServer) {
     mainWindow.loadURL(process.env.VITE_DEV_SERVER_URL || "http://localhost:5173");
   } else {
-    mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
+    const override = getActiveUiOverride();
+    if (override) {
+      mainWindow.loadFile(override.indexHtml);
+    } else {
+      mainWindow.loadFile(path.join(__dirname, "../dist/index.html"));
+    }
   }
 }
 
@@ -186,9 +192,81 @@ ipcMain.handle("shell:open-path", async (_e, targetPath: string) => {
   return shell.openPath(targetPath);
 });
 
-// ==================== In-App Dual-Mode Updater (Plan A + B) ====================
+// ==================== In-App Dual-Mode Updater (Smart UI Bundle + Full Installer + Mirror) ====================
 autoUpdater.autoDownload = false;
 autoUpdater.autoInstallOnAppQuit = true;
+
+const DEFAULT_GITHUB_OWNER = "jingyao233";
+const DEFAULT_GITHUB_REPO = "yanhe-terminal";
+
+interface PendingUiBundleInfo {
+  version: string;
+  base_hash: string;
+  sha256: string;
+  size: number;
+  downloadUrl: string;
+}
+
+let pendingUiBundle: PendingUiBundleInfo | null = null;
+let pendingInstallMode: "ui_bundle" | "full_installer" = "full_installer";
+
+function getLocalBaseHash(): string | null {
+  try {
+    const hashFile = path.join(__dirname, "../dist/base-hash.json");
+    if (fs.existsSync(hashFile)) {
+      const parsed = JSON.parse(fs.readFileSync(hashFile, "utf-8"));
+      if (parsed?.base_hash) return String(parsed.base_hash);
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+function getUiOverrideDir(): string {
+  return path.join(app.getPath("userData"), "ui-override");
+}
+
+function getActiveUiOverride(): { indexHtml: string; version: string; baseHash: string } | null {
+  if (!app.isPackaged) return null;
+  try {
+    const dir = getUiOverrideDir();
+    const indexHtml = path.join(dir, "index.html");
+    const metaPath = path.join(dir, "ui-meta.json");
+    if (!fs.existsSync(indexHtml) || !fs.existsSync(metaPath)) return null;
+    const meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
+    const localBaseHash = getLocalBaseHash();
+    if (!localBaseHash || meta?.base_hash !== localBaseHash) {
+      // Base runtime changed (e.g., user installed a newer full .exe), discard stale override.
+      fs.rmSync(dir, { recursive: true, force: true });
+      return null;
+    }
+    return {
+      indexHtml,
+      version: String(meta?.version || app.getVersion()),
+      baseHash: String(meta.base_hash),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function applyMirrorPrefix(rawUrl: string, mirrorPrefix?: string): string {
+  const prefix = (mirrorPrefix || "").trim();
+  if (!prefix) return rawUrl;
+  const normalized = prefix.endsWith("/") ? prefix : `${prefix}/`;
+  return `${normalized}${rawUrl}`;
+}
+
+function parseRepoSlug(repo?: string): { owner: string; repoName: string } {
+  if (repo && repo.includes("/")) {
+    const [o, r] = repo.split("/", 2);
+    if (o?.trim() && r?.trim()) {
+      return { owner: o.trim(), repoName: r.trim() };
+    }
+  }
+  return { owner: DEFAULT_GITHUB_OWNER, repoName: DEFAULT_GITHUB_REPO };
+}
 
 function sendUpdateEvent(payload: Record<string, unknown>): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -200,16 +278,18 @@ autoUpdater.on("download-progress", (info) => {
   sendUpdateEvent({
     type: "progress",
     percent: Math.round(info.percent || 0),
-    message: `正在下载安装包 (${Math.round(info.percent || 0)}%)...`,
+    message: `正在下载完整安装包 (${Math.round(info.percent || 0)}%)...`,
   });
 });
 
 autoUpdater.on("update-downloaded", (info) => {
+  pendingInstallMode = "full_installer";
   sendUpdateEvent({
     type: "downloaded",
     percent: 100,
     version: info.version,
-    message: `新版本 v${info.version} 安装包已就绪，点击「立即重启安装」即可升级！`,
+    update_kind: "full_installer",
+    message: `新版本 v${info.version} 完整安装包已就绪，点击「立即重启安装」即可升级！`,
   });
 });
 
@@ -222,14 +302,21 @@ autoUpdater.on("error", (err) => {
 
 ipcMain.handle("app:get-update-mode", () => {
   let localVersion = app.getVersion();
-  try {
-    const pkgPath = path.join(getAppRoot(), "package.json");
-    if (fs.existsSync(pkgPath)) {
-      const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
-      if (pkg?.version) localVersion = String(pkg.version);
+  if (app.isPackaged) {
+    const override = getActiveUiOverride();
+    if (override?.version) {
+      localVersion = override.version;
     }
-  } catch {
-    // fallback to app.getVersion()
+  } else {
+    try {
+      const pkgPath = path.join(getAppRoot(), "package.json");
+      if (fs.existsSync(pkgPath)) {
+        const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf-8"));
+        if (pkg?.version) localVersion = String(pkg.version);
+      }
+    } catch {
+      // fallback to app.getVersion()
+    }
   }
   return {
     mode: app.isPackaged ? "packaged" : "source",
@@ -237,8 +324,9 @@ ipcMain.handle("app:get-update-mode", () => {
   };
 });
 
-ipcMain.handle("app:check-packaged-update", async (_e, repo?: string) => {
-  const localVersion = app.getVersion();
+ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPrefix?: string) => {
+  const override = getActiveUiOverride();
+  const localVersion = override?.version || app.getVersion();
   if (!app.isPackaged) {
     return {
       ok: false,
@@ -247,12 +335,80 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string) => {
       message: "当前处于源码运行模式，将自动使用源码直通车更新。",
     };
   }
+
+  pendingUiBundle = null;
+  const { owner, repoName } = parseRepoSlug(repo);
+  const localBaseHash = getLocalBaseHash();
+
+  // 1. Try lightweight UI-bundle fast path first
   try {
-    if (repo && repo.includes("/")) {
-      const [owner, repoName] = repo.split("/", 2);
-      if (owner && repoName) {
-        autoUpdater.setFeedURL({ provider: "github", owner: owner.trim(), repo: repoName.trim() });
+    const rawManifestUrl = `https://github.com/${owner}/${repoName}/releases/latest/download/ui-bundle.json`;
+    const manifestUrl = applyMirrorPrefix(rawManifestUrl, mirrorPrefix);
+    const resp = await fetch(manifestUrl, {
+      signal: AbortSignal.timeout(12000),
+      headers: { "User-Agent": "yanhe-terminal-updater" },
+    });
+    if (resp.ok) {
+      const manifest = (await resp.json()) as {
+        version?: string;
+        base_hash?: string;
+        file?: string;
+        sha256?: string;
+        size?: number;
+      };
+      const remoteVer = String(manifest?.version || "").trim();
+      if (remoteVer && remoteVer === localVersion) {
+        return {
+          ok: true,
+          local_version: localVersion,
+          remote_version: remoteVer,
+          has_update: false,
+          update_kind: "none",
+          message: `当前已是最新版本 (v${localVersion})`,
+        };
       }
+      if (
+        remoteVer &&
+        localBaseHash &&
+        manifest?.base_hash === localBaseHash &&
+        manifest?.sha256 &&
+        manifest?.file
+      ) {
+        const rawZipUrl = `https://github.com/${owner}/${repoName}/releases/download/v${remoteVer}/${manifest.file}`;
+        const sizeMb = Number(((manifest.size || 0) / (1024 * 1024)).toFixed(2));
+        pendingUiBundle = {
+          version: remoteVer,
+          base_hash: String(manifest.base_hash),
+          sha256: String(manifest.sha256),
+          size: Number(manifest.size || 0),
+          downloadUrl: rawZipUrl,
+        };
+        return {
+          ok: true,
+          local_version: localVersion,
+          remote_version: remoteVer,
+          has_update: true,
+          update_kind: "ui_bundle",
+          bundle_size_mb: sizeMb,
+          release_notes: `轻量界面极速更新（约 ${sizeMb} MB，底层引擎无变动，无需重下完整安装包）`,
+          message: `发现轻量界面更新 v${remoteVer}（约 ${sizeMb} MB，秒级安装）`,
+        };
+      }
+    }
+  } catch {
+    // Fall through to full installer check if ui-bundle.json is unavailable
+  }
+
+  // 2. Fallback to full installer via electron-updater (also supports mirror prefix)
+  try {
+    if (mirrorPrefix && mirrorPrefix.trim()) {
+      const baseReleaseUrl = `https://github.com/${owner}/${repoName}/releases/latest/download`;
+      autoUpdater.setFeedURL({
+        provider: "generic",
+        url: applyMirrorPrefix(baseReleaseUrl, mirrorPrefix),
+      });
+    } else {
+      autoUpdater.setFeedURL({ provider: "github", owner, repo: repoName });
     }
     const res = await autoUpdater.checkForUpdates();
     const remoteVer = res?.updateInfo?.version || localVersion;
@@ -268,8 +424,11 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string) => {
       local_version: localVersion,
       remote_version: remoteVer,
       has_update: hasUpdate,
-      release_notes: releaseNotes || "GitHub Releases 正式安装包更新",
-      message: hasUpdate ? `发现正式安装包新版本 v${remoteVer}` : `当前已是最新版本 (v${localVersion})`,
+      update_kind: hasUpdate ? "full_installer" : "none",
+      release_notes: releaseNotes || "GitHub Releases 完整安装包更新（含底层引擎）",
+      message: hasUpdate
+        ? `发现完整安装包新版本 v${remoteVer}（含底层引擎更新）`
+        : `当前已是最新版本 (v${localVersion})`,
     };
   } catch (err: any) {
     return {
@@ -281,8 +440,118 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string) => {
   }
 });
 
-ipcMain.handle("app:download-packaged-update", async () => {
+ipcMain.handle("app:download-packaged-update", async (_e, mirrorPrefix?: string) => {
+  if (pendingUiBundle) {
+    const bundle = pendingUiBundle;
+    const tempZip = path.join(app.getPath("temp"), "yanhe-ui-bundle.zip");
+    const stagingDir = path.join(app.getPath("userData"), "ui-override-staging");
+    const targetDir = getUiOverrideDir();
+    try {
+      const url = applyMirrorPrefix(bundle.downloadUrl, mirrorPrefix);
+      sendUpdateEvent({
+        type: "progress",
+        percent: 8,
+        message: `正在拉取轻量界面包 v${bundle.version}...`,
+      });
+      const resp = await fetch(url, {
+        signal: AbortSignal.timeout(120000),
+        headers: { "User-Agent": "yanhe-terminal-updater" },
+      });
+      if (!resp.ok || !resp.body) {
+        throw new Error(`下载失败（HTTP ${resp.status}），请尝试切换镜像源或使用直连`);
+      }
+      const total = Number(resp.headers.get("content-length") || bundle.size || 0);
+      const chunks: Buffer[] = [];
+      let received = 0;
+      const reader = resp.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          const buf = Buffer.from(value);
+          chunks.push(buf);
+          received += buf.length;
+          if (total > 0) {
+            const pct = Math.min(92, Math.max(10, Math.round((received / total) * 90)));
+            sendUpdateEvent({
+              type: "progress",
+              percent: pct,
+              message: `正在下载轻量界面包 (${pct}%)...`,
+            });
+          }
+        }
+      }
+      const fullBuf = Buffer.concat(chunks);
+      const actualSha = crypto.createHash("sha256").update(fullBuf).digest("hex");
+      if (actualSha !== bundle.sha256) {
+        throw new Error("文件指纹校验失败（镜像站可能返回了异常页面），请切换镜像源或改用直连重试");
+      }
+      fs.writeFileSync(tempZip, fullBuf);
+
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      fs.mkdirSync(stagingDir, { recursive: true });
+      sendUpdateEvent({
+        type: "progress",
+        percent: 95,
+        message: "正在校验并解压轻量界面包...",
+      });
+
+      if (process.platform === "win32") {
+        execFileSync(
+          "powershell.exe",
+          [
+            "-NoProfile",
+            "-Command",
+            `Expand-Archive -Path '${tempZip.replace(/'/g, "''")}' -DestinationPath '${stagingDir.replace(/'/g, "''")}' -Force`,
+          ],
+          { stdio: "ignore" }
+        );
+      } else {
+        execFileSync("unzip", ["-o", "-q", tempZip, "-d", stagingDir], { stdio: "ignore" });
+      }
+
+      if (!fs.existsSync(path.join(stagingDir, "index.html"))) {
+        throw new Error("解压后的界面包缺少 index.html，已保留原界面不受影响");
+      }
+      fs.writeFileSync(
+        path.join(stagingDir, "ui-meta.json"),
+        JSON.stringify(
+          {
+            version: bundle.version,
+            base_hash: bundle.base_hash,
+            updated_at: new Date().toISOString(),
+          },
+          null,
+          2
+        ),
+        "utf-8"
+      );
+
+      fs.rmSync(targetDir, { recursive: true, force: true });
+      fs.renameSync(stagingDir, targetDir);
+      try {
+        fs.unlinkSync(tempZip);
+      } catch {
+        // ignore temp cleanup failure
+      }
+
+      pendingInstallMode = "ui_bundle";
+      sendUpdateEvent({
+        type: "downloaded",
+        percent: 100,
+        version: bundle.version,
+        update_kind: "ui_bundle",
+        message: `轻量界面包 v${bundle.version} 已就绪，点击「立即重启生效」即可秒级切换！`,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      return { ok: false, message: err?.message || String(err) };
+    }
+  }
+
   try {
+    pendingInstallMode = "full_installer";
     await autoUpdater.downloadUpdate();
     return { ok: true };
   } catch (err: any) {
@@ -299,6 +568,11 @@ ipcMain.handle("app:install-packaged-update", () => {
   if (engineProcess) {
     engineProcess.kill();
     engineProcess = null;
+  }
+  if (pendingInstallMode === "ui_bundle") {
+    app.relaunch();
+    app.exit(0);
+    return true;
   }
   autoUpdater.quitAndInstall(false, true);
   return true;

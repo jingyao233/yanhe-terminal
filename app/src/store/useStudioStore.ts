@@ -47,6 +47,7 @@ export interface AppUpdateState {
   localVersion: string;
   remoteVersion: string;
   hasUpdate: boolean;
+  updateKind?: "ui_bundle" | "full_installer" | "none";
   status: "idle" | "checking" | "available" | "updating" | "ready_restart" | "error";
   percent: number;
   message: string;
@@ -1859,23 +1860,32 @@ export function useStudioStore() {
   ) => {
     const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
     const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
-    const mirror = (mirrorOverride ?? config?.update?.mirror_prefix ?? "").trim();
+    const mirror = (
+      mirrorOverride ??
+      config?.update?.mirror_prefix ??
+      localStorage.getItem("yanhe_update_mirror") ??
+      ""
+    ).trim();
 
     setAppUpdate((prev) => ({
       ...prev,
       status: "checking",
       percent: 0,
-      message: "正在连接 GitHub 检查最新版本...",
+      message: mirror ? "正在通过加速镜像检查最新版本..." : "正在连接 GitHub 检查最新版本...",
     }));
 
     try {
       if (appUpdate.mode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
-        const res = await window.yanheDesktop.checkPackagedUpdate(repo || undefined);
+        const res = await window.yanheDesktop.checkPackagedUpdate(
+          repo || undefined,
+          mirror || undefined
+        );
         setAppUpdate((prev) => ({
           ...prev,
           localVersion: res.local_version || prev.localVersion,
           remoteVersion: res.remote_version || prev.localVersion,
           hasUpdate: Boolean(res.has_update),
+          updateKind: res.update_kind ?? "none",
           status: res.ok ? (res.has_update ? "available" : "idle") : "error",
           releaseNotes: res.release_notes || "",
           downloadUrl: "",
@@ -1919,20 +1929,30 @@ export function useStudioStore() {
   ) => {
     const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
     const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
-    const mirror = (mirrorOverride ?? config?.update?.mirror_prefix ?? "").trim();
+    const mirror = (
+      mirrorOverride ??
+      config?.update?.mirror_prefix ??
+      localStorage.getItem("yanhe_update_mirror") ??
+      ""
+    ).trim();
 
     setAppUpdate((prev) => ({
       ...prev,
       status: "updating",
       percent: 5,
-      message: prev.mode === "packaged" ? "正在启动安装包下载..." : "正在准备下载最新源码...",
+      message:
+        prev.mode === "packaged"
+          ? prev.updateKind === "ui_bundle"
+            ? "正在启动轻量界面包下载..."
+            : "正在启动完整安装包下载..."
+          : "正在准备下载最新源码...",
     }));
 
     try {
       if (appUpdate.mode === "packaged" && window.yanheDesktop?.downloadPackagedUpdate) {
-        const res = await window.yanheDesktop.downloadPackagedUpdate();
+        const res = await window.yanheDesktop.downloadPackagedUpdate(mirror || undefined);
         if (!res.ok) {
-          throw new Error(res.message || "下载安装包失败");
+          throw new Error(res.message || "下载更新包失败");
         }
         return;
       }

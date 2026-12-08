@@ -48,15 +48,20 @@ declare global {
       importBitViaCas: () => Promise<{ canceled?: boolean; error?: string; items: any[] }>;
       openDetachedWindow?: () => Promise<boolean>;
       getUpdateMode?: () => Promise<{ mode: "source" | "packaged"; version: string }>;
-      checkPackagedUpdate?: (repo?: string) => Promise<{
+      checkPackagedUpdate?: (
+        repo?: string,
+        mirrorPrefix?: string
+      ) => Promise<{
         ok: boolean;
         local_version: string;
         remote_version?: string;
         has_update: boolean;
+        update_kind?: "ui_bundle" | "full_installer" | "none";
+        bundle_size_mb?: number;
         release_notes?: string;
         message: string;
       }>;
-      downloadPackagedUpdate?: () => Promise<{ ok: boolean; message?: string }>;
+      downloadPackagedUpdate?: (mirrorPrefix?: string) => Promise<{ ok: boolean; message?: string }>;
       installPackagedUpdate?: () => Promise<boolean>;
       relaunchApp?: () => Promise<boolean>;
       onUpdateEvent?: (listener: (payload: any) => void) => () => void;
@@ -151,9 +156,9 @@ export default function App() {
     { id: "overview", label: "总览控制台", code: "01 // COMMAND", icon: <Activity className="h-4 w-4" /> },
     { id: "courses", label: "课程档案", code: "02 // ARCHIVE", icon: <BookOpen className="h-4 w-4" /> },
     { id: "workbench", label: "学习工作台", code: "03 // WORKBENCH", icon: <Layers className="h-4 w-4" /> },
-    { id: "schedule", label: "课程规划", code: "04 // COURSE FOLDERS", icon: <Calendar className="h-4 w-4" /> },
+    { id: "schedule", label: "课程规划", code: "04 // PLANNER", icon: <Calendar className="h-4 w-4" /> },
     { id: "modules", label: "模块中心", code: "05 // MODULES", icon: <Puzzle className="h-4 w-4" /> },
-    { id: "settings", label: "系统设置", code: "06 // SETTINGS", icon: <Settings className="h-4 w-4" /> },
+    { id: "settings", label: "系统设置", code: "06 // CONFIG", icon: <Settings className="h-4 w-4" /> },
   ];
 
   const totalSessions = store.courses.reduce((acc, c) => acc + (c.sessions?.length ?? 0), 0);
@@ -293,7 +298,7 @@ export default function App() {
                       <span className="absolute left-0 top-1/2 h-3.5 w-[2px] -translate-y-1/2 bg-[var(--rl-line-strong)]" />
                     )}
                     <div className="flex items-center justify-between">
-                      <span className="font-mono-tech text-[10px] tracking-[0.16em] opacity-75">
+                      <span className="whitespace-nowrap font-mono-tech text-[10px] tracking-[0.16em] opacity-75">
                         {item.code}
                       </span>
                       <span className={active ? "text-[var(--rl-accent)]" : "opacity-55"}>{item.icon}</span>

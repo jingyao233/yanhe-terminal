@@ -11,8 +11,10 @@ contextBridge.exposeInMainWorld("yanheDesktop", {
   importBitViaCas: () => ipcRenderer.invoke("cas:import-bit-schedule"),
   openDetachedWindow: () => ipcRenderer.invoke("window:open-detached"),
   getUpdateMode: () => ipcRenderer.invoke("app:get-update-mode"),
-  checkPackagedUpdate: (repo?: string) => ipcRenderer.invoke("app:check-packaged-update", repo),
-  downloadPackagedUpdate: () => ipcRenderer.invoke("app:download-packaged-update"),
+  checkPackagedUpdate: (repo?: string, mirrorPrefix?: string) =>
+    ipcRenderer.invoke("app:check-packaged-update", repo, mirrorPrefix),
+  downloadPackagedUpdate: (mirrorPrefix?: string) =>
+    ipcRenderer.invoke("app:download-packaged-update", mirrorPrefix),
   installPackagedUpdate: () => ipcRenderer.invoke("app:install-packaged-update"),
   relaunchApp: () => ipcRenderer.invoke("app:relaunch-source"),
   onUpdateEvent: (listener: (payload: any) => void) => {
