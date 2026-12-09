@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Sparkles,
   X,
+  Zap,
 } from "lucide-react";
 import { RhineHeaderTelemetry } from "./RhineDecorations";
 import type { Tier } from "../store/useStudioStore";
@@ -117,6 +118,19 @@ const GUIDE_STEPS: GuideStep[] = [
       { label: "省电与升级", text: "在「模块中心」可一键切换「省电模式」关闭 3D 与动效；在「系统设置」点「检查更新」即可升级最新版。" },
     ],
     tip: "准备就绪！您可以先去设置页配好 Token 与大模型，或者直接输入第一节课次编号体验。",
+  },
+  {
+    code: "07",
+    tag: "PERFORMANCE // 提速与支持",
+    title: "想快 8 倍？装上显卡加速包",
+    subtitle: "语音转写默认走 CPU，一节课可能要 40 分钟；装上免费的显卡加速包后约 5 分钟，而且是一次性下载、升级不丢。",
+    bullets: [
+      { label: "为什么默认不装", text: "显卡运算库约 1.9 GB，塞进安装包会让每个人都多下 1.9 GB；做成按需下载，用不上的人完全不受影响。" },
+      { label: "怎么装", text: "系统设置 → 硬件加速 →「下载并安装」，会自动挑最快的线路；下载约 0.9 GB，装完只需几秒。" },
+      { label: "没有独显也行", text: "纯 CPU 仍可正常使用；也可以在「语音识别模型」里切换云端接口，速度可达百倍级。" },
+      { label: "顺手点个 Star", text: "这是个人开源项目。如果它帮到了你，GitHub 上点个 Star 或提个 Issue，就是最大的支持（设置页底部有入口）。" },
+    ],
+    tip: "加速包装在数据目录里，随时可在同一处一键卸载；卸载后会立刻回退到 CPU 模式。",
   },
 ];
 
@@ -244,6 +258,37 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
           <div className="hidden sm:flex flex-col gap-1 font-mono-tech text-[10px]">
             <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-500">✓ 考试安排已导入</span>
             <span className="border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)] px-2 py-0.5 text-[var(--rl-accent)]">! 2 项待确认 DDL</span>
+          </div>
+        </div>
+      );
+    case 6:
+      return (
+        <div className="relative flex h-32 w-full items-center justify-around gap-4 overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-field)] px-6">
+          <div className="flex-1 space-y-2.5">
+            {[
+              { label: "CPU 模式", width: "88%", text: "约 40 分钟 / 节", accent: false },
+              { label: "装了显卡加速包", width: "22%", text: "约 5 分钟 / 节", accent: true },
+            ].map((row) => (
+              <div key={row.label}>
+                <div className="mb-1 flex items-center justify-between font-mono-tech text-[10px]">
+                  <span className="text-[var(--rl-ink-2)]">{row.label}</span>
+                  <span className={row.accent ? "text-emerald-500" : "text-[var(--rl-muted)]"}>{row.text}</span>
+                </div>
+                <div className="h-2 w-full bg-[var(--rl-line)]">
+                  <motion.div
+                    initial={{ width: 0 }}
+                    animate={{ width: row.width }}
+                    transition={{ duration: 0.7, ease: "easeOut" }}
+                    className={row.accent ? "h-full bg-emerald-500" : "h-full bg-[var(--rl-muted)]"}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex shrink-0 flex-col items-center gap-1 border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-3 py-2">
+            <Zap className="h-4 w-4 text-[var(--rl-accent)]" />
+            <span className="font-mono-tech text-[10px] font-bold text-[var(--rl-ink)]">一次性下载</span>
+            <span className="font-mono-tech text-[9px] text-[var(--rl-muted)]">约 0.9 GB</span>
           </div>
         </div>
       );

@@ -193,6 +193,15 @@ ipcMain.handle("dialog:pick-directory", async () => {
 ipcMain.handle("shell:open-path", async (_e, targetPath: string) => {
   return shell.openPath(targetPath);
 });
+ipcMain.handle("shell:open-external", async (_e, url: string) => {
+  // 只允许打开 https 链接，避免被界面拼出 file:// 之类的危险打开
+  const target = String(url || "").trim();
+  if (!/^https:\/\//i.test(target)) {
+    return "仅支持打开 https 链接";
+  }
+  await shell.openExternal(target);
+  return "";
+});
 
 // ==================== In-App Dual-Mode Updater (Smart UI Bundle + Full Installer + Mirror) ====================
 autoUpdater.autoDownload = false;

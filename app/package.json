@@ -1,6 +1,6 @@
 {
   "name": "yanhe-terminal",
-  "version": "0.2.0",
+  "version": "0.2.2",
   "private": true,
   "description": "延河终端 — 课程录播转写与 AI 笔记桌面工作台",
   "author": "景曜 <jingyao23333@163.com>",
@@ -22,6 +22,7 @@
   "build": {
     "appId": "edu.bit.yanhe.studio",
     "productName": "延河终端",
+    "artifactName": "yanhe-terminal-setup-${version}.${ext}",
     "directories": {
       "output": "release"
     },
@@ -45,12 +46,21 @@
       "icon": "build/icon.ico"
     },
     "nsis": {
-      "oneClick": true,
+      "oneClick": false,
       "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "延河终端",
+      "uninstallDisplayName": "延河终端 (Yanhe Terminal)",
+      "deleteAppDataOnUninstall": false,
       "include": "build/installer.nsh",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
-      "installerHeaderIcon": "build/icon.ico"
+      "installerHeaderIcon": "build/icon.ico",
+      "installerSidebar": "build/installerSidebar.bmp",
+      "uninstallerSidebar": "build/uninstallerSidebar.bmp",
+      "installerHeader": "build/installerHeader.bmp"
     },
     "publish": {
       "provider": "github",

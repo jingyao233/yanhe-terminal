@@ -1,0 +1,88 @@
+name: Bug 报告
+description: 遇到报错、闪退、处理结果不对？用这个模板，能最快定位问题。
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请尽量把下面几项填全——**信息越具体，修得越快**。
+        如果是"某节课处理失败"，把**界面上的红色报错原文**贴进来（截图也可以）。
+
+  - type: input
+    id: version
+    attributes:
+      label: 软件版本
+      description: 在「系统设置 → 应用版本与一键更新」里能看到，例如 v0.2.2
+      placeholder: v0.2.2
+    validations:
+      required: true
+
+  - type: dropdown
+    id: windows
+    attributes:
+      label: 系统版本
+      options:
+        - Windows 11
+        - Windows 10
+        - Windows 10 之前的版本
+        - 其他（请在下方说明）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: gpu_pack
+    attributes:
+      label: 是否安装了「显卡加速包」
+      description: 在「系统设置 → 硬件加速」可以看到状态；有些转写问题与它相关
+      options:
+        - 已安装（语音识别走显卡）
+        - 未安装（语音识别走 CPU）
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: what_happened
+    attributes:
+      label: 出了什么问题
+      description: 一句话说清现象，例如"批量跑第 3 节课时进度停在 0% 并报错"
+      placeholder: 批量处理到第 3 节时……
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 按顺序写清你是怎么操作的，能稳定复现最好
+      placeholder: |
+        1. 打开总览控制台
+        2. 粘贴 2 个课次 ID
+        3. 点击开始队列
+        4. 第 2 节报错
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 你期望的结果
+      placeholder: 应该正常转写并生成笔记
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错原文 / 截图 / 日志
+      description: 直接粘贴界面上的红色报错文字；截图可直接拖进输入框
+      render: text
+    validations:
+      required: false
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: 其他补充（可选）
+      description: 例如课程时长、PPT 页数、是否使用云端识别接口等
+    validations:
+      required: false

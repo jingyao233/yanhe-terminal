@@ -45,6 +45,7 @@ declare global {
       pickFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
       pickDirectory: () => Promise<string | null>;
       openPath: (targetPath: string) => Promise<string>;
+      openExternal?: (url: string) => Promise<string>;
       importBitViaCas: () => Promise<{ canceled?: boolean; error?: string; items: any[] }>;
       fetchYanheTokenViaLogin?: () => Promise<{ canceled?: boolean; token?: string; error?: string }>;
       openDetachedWindow?: () => Promise<boolean>;

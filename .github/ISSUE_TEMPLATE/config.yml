@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: 使用说明与常见问题
+    url: https://github.com/jingyao233/yanhe-terminal#常见问题
+    about: 安装、加速包、模型下载、更新失败等问题，先看这里，多半已有答案
+  - name: 下载最新版本
+    url: https://github.com/jingyao233/yanhe-terminal/releases/latest
+    about: 安装包、更新说明都在 Releases 页面

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("yanheDesktop", {
     ipcRenderer.invoke("dialog:pick-file", filters),
   pickDirectory: () => ipcRenderer.invoke("dialog:pick-directory"),
   openPath: (targetPath: string) => ipcRenderer.invoke("shell:open-path", targetPath),
+  openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),
   importBitViaCas: () => ipcRenderer.invoke("cas:import-bit-schedule"),
   fetchYanheTokenViaLogin: () => ipcRenderer.invoke("yanhe:fetch-token-via-login"),
   openDetachedWindow: () => ipcRenderer.invoke("window:open-detached"),

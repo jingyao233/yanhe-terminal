@@ -1,6 +1,6 @@
 # 项目体检与架构地图（ARCHITECTURE.md）
 
-> 最近更新：2026-12-09（新增「语音识别显卡加速包」可选下载/卸载与云端识别一键测试连接；修复安装包版语音识别 0% 崩溃、打包漏收公共动态库）
+> 最近更新：2026-12-09（新增「语音识别显卡加速包」可选下载/卸载与云端识别一键测试连接；安装器改为品牌化向导式并新增安装/卸载侧栏图；新手引导扩至 7 步；设置页新增 Star / 反馈 / 推荐文案入口与外链通道；修复安装包版语音识别 0% 崩溃、打包漏收公共动态库）
 > 历史更新：2026-12-09（修复安装包版语音识别 0% 崩溃：打包补齐 `faster-whisper` 人声检测小模型与 conda 公共动态库，发版脚本新增产物体检；`asr_runner.py` 增加人声检测缺失时的自动降级）；2026-12-08（完成品牌规范化命名「延河终端」、精修质感双弧图标、极简一键安装、支持镜像源的智能大小包应用内更新、本地直传发版脚本 `release-local.mjs`、LLM 厂商/模型预选、课件逐字稿折叠导入、左下角路径全显直达、流动扫描状态条、6 步精细新手引导，以及 9 套差异化界面皮肤系统）
 > 架构状态：**已完成全部三层架构重构、全局数据中枢打通、4 大核心算法优化、阶段 4~5 全量功能与实测清零，以及阶段 6 莱茵机能风 UI 深度对齐。**
 
@@ -14,7 +14,7 @@
 | 文件 | 负责的工作（大白话） |
 | :--- | :--- |
 | `main.ts` | 程序的“总管”：启动窗口（支持优先加载通过 `base_hash` 校验的 `ui-override` 轻量界面包）、拉起并守护 Python 后端引擎（意外退出自动保护性重启）、系统选文件弹窗、独立窗口、自动登录北理教务系统抓考试安排、支持镜像源的智能大小包应用内更新（轻量界面包约 4.4 MB / 完整安装包 `electron-updater`）、语音识别显卡加速包下载（流式下载 + SHA256 校验 + 进度回传）与源码态安全重启。 |
-| `preload.ts` | 外壳和网页界面之间的“传话筒”。 |
+| `preload.ts` | 外壳和网页界面之间的“传话筒”（含 `downloadGpuPack`、`openExternal`、更新事件订阅等桥接能力）。 |
 
 ### 2. 前端界面（位于 `app/src/`）
 | 层级 / 文件 | 负责的工作（大白话） |
@@ -24,7 +24,7 @@
 | **【总览控制台】**<br>`components/overview/OverviewConsole.tsx` | **任务控制台**：顶部横幅（含遥测信号微柱、平稳刻度导轨与实时脉冲）、`RhineRollingDigits` 机械滚动时钟与动效统计卡片、单节拉流/批量队列（自动规整识别已归档课次并跑完即撤勾）/本地直通三大输入框、双层进度条面板（当前课次 + 总队列）、最近课程快速跳转。 |
 | **【课程档案库】**<br>`components/archive/CourseArchiveView.tsx`<br>`components/archive/CourseGridView.tsx`<br>`components/CourseCassetteCabinet.tsx` | **课程档案页**：`CourseArchiveView` 负责在“3D 唱片展柜”和“网格卡片（`CourseGridView`）”之间切换展示；`CourseCassetteCabinet` 支持悬停单卡微抬起、滚轮反向切课/拖拽浏览与机械滚动编号；`CourseGridView` 支持跨课程拖拽转移、课程/课次拖拽排序与真实文件夹重命名。 |
 | **【学习工作台】**<br>`components/WorkbenchView.tsx`（已瘦身至 ~260 行）<br>`components/workbench/WorkbenchToolbar.tsx`<br>`components/workbench/SlidePreviewPanel.tsx`<br>`components/workbench/AskAiPanel.tsx`<br>`components/workbench/NoteEditorPanel.tsx`<br>`components/workbench/TranscriptPanel.tsx`<br>`components/workbench/VideoPlayerPanel.tsx` | **工作台容器与 6 大独立面板**：`WorkbenchView` 负责 6 个模块的顺序、S/M/L 尺寸切换、本地布局持久化（`yanhe_workbench_layout_v2`，默认 PPT 6格 + 笔记 6格齐平并排）、一键预设与「同步滚动」三方调度；`WorkbenchToolbar` 收拢导出菜单与 `热词 (N) ▾` 浮层；`SlidePreviewPanel` 支持 PPT 预览（悬停才显 `问 AI`）、高清大图灯箱（支持滚轮与左右点击切页）、穿插播放合并后的完整课堂嵌入视频；`AskAiPanel` 支持多轮问答历史与快捷提问；`NoteEditorPanel` 默认“预览”大屏阅读并支持全宽「放大/还原」；`TranscriptPanel`、`VideoPlayerPanel` 各自独立。 |
-| **【其余独立页面与小组件】**<br>`ScheduleView.tsx` / `SettingsView.tsx` / `ModulesView.tsx` / `StudyToolboxPanel.tsx` / `RichNotePreview.tsx` / `KnowledgeAndSearchModal.tsx` / `TelemetryProgressPanel.tsx` / `CommandPalette.tsx` / `SketchPadModal.tsx` / `TechTooltip.tsx` / `Rhine*` | 分别负责课程规划、系统设置（含开屏频控、动效开关、LLM 厂商/模型预选、A+B 双模应用内更新面板、**语音识别显卡加速包一键下载/本地安装/卸载与状态展示**、云端识别一键预设与「测试连接」）、微内核模块联动中心、`StudyToolboxPanel` 复习工具箱、`RichNotePreview`（支持 Mermaid、ECharts、交互动画、3D 模型、KaTeX 公式、表格与 Callout）、全库检索与知识图谱、进度条面板、命令面板、手绘白板、全站分级悬停解释框，以及 `RhineDecorations`（`RhineCheckbox`、`RhineSelect`、`RhineRollingDigits`、`RhineHeaderTelemetry` 流动扫描状态条）、6 形态双层光学 `RhineCursor`、三段式授权 `RhineBootIntro` 与 6 步精细新手引导 `RhineOnboardingModal`。 |
+| **【其余独立页面与小组件】**<br>`ScheduleView.tsx` / `SettingsView.tsx` / `ModulesView.tsx` / `StudyToolboxPanel.tsx` / `RichNotePreview.tsx` / `KnowledgeAndSearchModal.tsx` / `TelemetryProgressPanel.tsx` / `CommandPalette.tsx` / `SketchPadModal.tsx` / `TechTooltip.tsx` / `Rhine*` | 分别负责课程规划、系统设置（含开屏频控、动效开关、LLM 厂商/模型预选、A+B 双模应用内更新面板、**语音识别显卡加速包一键下载/本地安装/卸载与状态展示**、云端识别一键预设与「测试连接」、**Star / 提 Issue / 一键复制推荐文案的「关于与反馈」卡片**）、微内核模块联动中心、`StudyToolboxPanel` 复习工具箱、`RichNotePreview`（支持 Mermaid、ECharts、交互动画、3D 模型、KaTeX 公式、表格与 Callout）、全库检索与知识图谱、进度条面板、命令面板、手绘白板、全站分级悬停解释框，以及 `RhineDecorations`（`RhineCheckbox`、`RhineSelect`、`RhineRollingDigits`、`RhineHeaderTelemetry` 流动扫描状态条）、6 形态双层光学 `RhineCursor`、三段式授权 `RhineBootIntro` 与 **7 步精细新手引导** `RhineOnboardingModal`（含「装显卡加速包提速 + 顺手点 Star」一步）。 |
 
 ### 3. 后端引擎（位于 `app/engine/src/yanhe_engine/`）
 | 层级 / 文件 | 负责的工作（大白话） |
@@ -33,6 +33,11 @@
 | **【数据中枢与服务层】**<br>`kernel/runtime.py`<br>`kernel/progress.py`<br>`kernel/session_service.py`<br>`kernel/gpu_pack.py`<br>`kernel/updater.py`<br>`cli_entry.py`<br>`kernel/config.py` / `storage.py` / `secrets.py` / `cache.py` / `schedule.py` / `study_tools.py` / `media_tools.py` / `handout.py` / `ecosystem.py` / `diagnostics.py` / `plugins.py` | **后端数据管家与业务服务**：`runtime.py` 统一管理配置、密钥、日程、错题本、插件实例及打包态可写数据目录；`gpu_pack.py` 管理可选的 CUDA 加速包（安装在 `<下载根目录>/_runtime/cuda12`，升级不丢；逐文件容错解压；DLL 被占用时改名弃置、下次启动回收）；`storage.py` 管理本地目录、统一命名规范与课次自然时间排序；`progress.py` 统一广播实时进度；`updater.py` 负责源码直通车模式的 GitHub 版本比对、受保护替换与自动重编译；`cli_entry.py` 提供独立打包可执行入口；`plugins.py` 支持将模块开关持久化至可写状态文件 `plugins_state.json`；`session_service.py` 负责课次详情拼装（含 `video_clips`）、安全删改、转移课次、重校对、定向图文问 AI、教务导入等业务操作。 |
 | **【硬件与平台对接】**<br>`hardware/gpu.py`<br>`plugins/yanhe_bridge.py` & `yanhe_stage0/` | 显卡加速探测（CUDA / DirectML / CPU）；延河课堂接口校验与加密视频流下载合并（已支持本地完整视频验货缓存复用，避免重复下载）。 |
 | **【核心算法与流水线层】**<br>`pipeline/runner.py`（已瘦身至 ~290 行）<br>`pipeline/video_frames.py`<br>`pipeline/slide_extractor.py`<br>`pipeline/slide_importer.py`<br>`pipeline/asr_runner.py`<br>`pipeline/note_synthesizer.py`<br>`pipeline/ppt_filter.py` / `asr_engines.py` / `asr_cleanup.py` / `transcript_polish.py` / `model_hub.py`（含超长自动续写与分章独立精修）/ `proofreader.py` / `exporter.py` / `transcript_io.py` | **各司其职的流水线发动机**：`runner.py` 只负责总串联（先提 PPT 热词与当页词袋再带热词听写，含失败保留媒体现场与断点复用）；`video_frames.py` 专管自适应 PyAV 跳关键帧高速抽帧；`slide_extractor.py` 专管 PPT 判稳、断点续跑、认字前视觉指纹查重、OCR、嵌入视频按所属幻灯片合并切片；`asr_runner.py` 专管显卡 `BatchedInferencePipeline`（`int8_float16` · `batch_size=8`）高速批处理转写（含人声检测小模型缺失时自动关闭静音过滤降级、CPU 设备文案区分内存/显存）；`asr_cleanup.py` 含全课 `HotwordHomophoneCorrector` 与基于 `pypinyin` + `rapidfuzz` 的同时间段模糊音交叉纠错器 `SlideAlignedCorrector`；`model_hub.py` 负责基于真实时间窗的同屏 PPT 交叉印证校对与笔记知识点联想；`note_synthesizer.py` 专管多时间段精确上下文构建与本地笔记组装。 |
+
+### 4. 打包与分发（`app/package.json` 的 `build` 段 + `app/scripts/release-local.mjs`）
+- **安装器**：NSIS **向导式**（`oneClick: false` + 可选安装目录 + 桌面/开始菜单快捷方式 + 卸载默认保留用户数据），带品牌侧栏与页眉位图：`build/installerSidebar.bmp`、`build/uninstallerSidebar.bmp`、`build/installerHeader.bmp`（由 `build/icon.png` 按「奶油底 + 黑/赭双弧」配色生成）。
+- **产物命名**：`yanhe-terminal-setup-<version>.exe` 及配套 `latest.yml`、`ui-bundle.zip/json`、`gpu-pack-*.zip/json`；脚本按固定路径精确取件并校验指纹，规范细则见 `HANDOFF.md` 第 2.0 节。
+- **发版**：纯本地打包 + `gh` 直传，无云端编译；`--build-only` 可只构建自检不上传。
 
 ---
 

@@ -14,16 +14,31 @@ const HELP = `延河终端本地发版工具
 
 用法（请在 app/ 目录运行）：
   node scripts/release-local.mjs [--dry-run]
-  node scripts/release-local.mjs --full [--dry-run]
-  node scripts/release-local.mjs --gpu-pack
+  node scripts/release-local.mjs --full [--dry-run] [--build-only]
+  node scripts/release-local.mjs --gpu-pack [--build-only]
   node scripts/release-local.mjs --full --gpu-pack
   node scripts/release-local.mjs --help
 
 默认模式：本地编译前端，生成并发布 ui-bundle.zip 与 ui-bundle.json。
 --full：另外本地打包 Python 引擎和 Electron 安装程序，共发布五类产物。
---gpu-pack：把开发环境里的 CUDA 运行库压成显卡加速包并上传（约 1 GB，单独发布）。
+--gpu-pack：把开发环境里的 CUDA 运行库压成显卡加速包并上传（约 0.9 GB，单独发布）。
 --dry-run：只检查版本、更新说明和已有完整模式产物；不构建、不运行 gh、不上传。
+--build-only：只构建并做产物自检（含命名规范与指纹校验），不调用 gh、不上传。
+--force-republish：允许覆盖已存在的同版本 Release（默认禁止，见下方铁律）。
 --help：显示此说明，不做其他操作。
+
+【上传资源命名规范（唯一事实来源：脚本内的 ASSET_NAMES）】
+  - 全小写 ASCII，禁止中文与空格，格式 <用途>-<版本>.<扩展名>
+  - 主安装程序      yanhe-terminal-setup-<version>.exe
+  - 安装包增量文件  yanhe-terminal-setup-<version>.exe.blockmap
+  - 更新清单        latest.yml
+  - 轻量界面包      ui-bundle.zip / ui-bundle.json
+  - 显卡加速包      gpu-pack-cuda12-win-x64.zip / gpu-pack.json（长驻标签 gpu-pack）
+  脚本按上述固定路径精确取件，并校验文件名与 latest.yml 指纹；不符合规范直接中止，绝不扫描目录猜文件。
+
+【铁律：同一个版本号只发布一次】
+  文件名里只带版本号，重复上传同一版本会复用同一个 URL，GitHub 的 CDN 仍可能回吐旧文件，
+  导致用户下载后「sha512 校验失败」。要改内容就必须升版本号（0.2.1 -> 0.2.2），不要覆盖同一版本。
 
 脚本不会提交源码、创建 Git 标签或推送 Git 分支。`;
 
@@ -100,20 +115,69 @@ function readReleaseInfo() {
   return { version, tag: `v${version}`, notesPath };
 }
 
-function findInstallerArtifacts(version) {
+// ===== 上传资源命名规范（唯一事实来源，禁止在别处硬编码文件名）=====
+// 规则：全小写 ASCII、无中文无空格，格式 <用途>-<版本/标识>.<扩展名>
+const ASSET_NAMES = {
+  installer: (version) => `yanhe-terminal-setup-${version}.exe`,
+  installerBlockmap: (version) => `yanhe-terminal-setup-${version}.exe.blockmap`,
+  latestYml: "latest.yml",
+  uiBundle: "ui-bundle.zip",
+  uiManifest: "ui-bundle.json",
+  gpuPack: "gpu-pack-cuda12-win-x64.zip",
+  gpuPackManifest: "gpu-pack.json",
+};
+const ASSET_NAME_PATTERN = /^[a-z0-9][a-z0-9.-]*$/;
+
+function assertAssetName(fileName) {
+  if (!ASSET_NAME_PATTERN.test(fileName)) {
+    fail(
+      `资源文件名「${fileName}」不符合命名规范：必须全小写 ASCII、只含字母数字点与短横线，` +
+        "格式为 <用途>-<版本>.<扩展名>。请检查 electron-builder 的 artifactName 配置。"
+    );
+  }
+}
+
+function sha512Base64(file) {
+  return crypto.createHash("sha512").update(fs.readFileSync(file)).digest("base64");
+}
+
+function assertInstallerMatchesManifest(installer, latestYml) {
+  // electron-updater 会按 latest.yml 的 sha512 校验；两者不一致会导致用户端「下载后校验失败」
+  const text = fs.readFileSync(latestYml, "utf8");
+  const expectedSha = (text.match(/sha512:\s*(\S+)/) || [])[1] || "";
+  const expectedSize = Number((text.match(/size:\s*(\d+)/) || [])[1] || 0);
+  const actualSize = fs.statSync(installer).size;
+  if (!expectedSha) fail("latest.yml 缺少 sha512 字段，无法校验安装包。");
+  if (actualSize !== expectedSize || sha512Base64(installer) !== expectedSha) {
+    fail(
+      `安装包与 latest.yml 指纹不一致（安装包 ${actualSize} 字节 / 清单 ${expectedSize} 字节）。` +
+        "已中止，避免发出「下载后校验失败」的版本。"
+    );
+  }
+  log("安装包与 latest.yml 指纹校验通过。");
+}
+
+function resolveInstallerArtifacts(version) {
+  // 按命名规范「精确取件」，绝不扫描目录猜文件（曾因此误取到上次的旧副本）
   const releaseDir = path.join(appDir, "release");
   if (!fs.existsSync(releaseDir)) fail("找不到 app/release/，完整发版产物尚未生成。");
-  const files = fs.readdirSync(releaseDir).map((name) => path.join(releaseDir, name));
-  const installer = files.find((file) =>
-    fs.statSync(file).isFile() &&
-    file.toLowerCase().endsWith(".exe") &&
-    path.basename(file).toLowerCase().includes(version.toLowerCase())
-  );
-  if (!installer) fail(`缺少版本 ${version} 对应的主安装程序 .exe。`);
-  const blockmap = files.find((file) => file === `${installer}.blockmap`);
-  const latestYml = path.join(releaseDir, "latest.yml");
-  if (!blockmap) fail(`缺少安装程序校验文件：${path.basename(installer)}.blockmap`);
-  if (!fs.existsSync(latestYml)) fail("缺少完整安装包更新清单：app/release/latest.yml。");
+  const installer = path.join(releaseDir, ASSET_NAMES.installer(version));
+  const blockmap = path.join(releaseDir, ASSET_NAMES.installerBlockmap(version));
+  const latestYml = path.join(releaseDir, ASSET_NAMES.latestYml);
+  for (const [label, file] of [
+    ["主安装程序", installer],
+    ["安装包增量文件", blockmap],
+    ["更新清单", latestYml],
+  ]) {
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile() || fs.statSync(file).size === 0) {
+      fail(
+        `缺少${label}：${path.relative(repoRoot, file)}。` +
+          "请确认 electron-builder 的 artifactName 已设为 yanhe-terminal-setup-${version}.${ext}。"
+      );
+    }
+    assertAssetName(path.basename(file));
+  }
+  assertInstallerMatchesManifest(installer, latestYml);
   return [installer, latestYml, blockmap];
 }
 
@@ -154,8 +218,8 @@ function verifyFiles(files) {
 }
 
 const GPU_PACK_PACKAGES = ["cublas", "cudnn", "cuda_nvrtc"];
-const GPU_PACK_FILE = "gpu-pack-cuda12-win-x64.zip";
-const GPU_PACK_MANIFEST = "gpu-pack.json";
+const GPU_PACK_FILE = ASSET_NAMES.gpuPack;
+const GPU_PACK_MANIFEST = ASSET_NAMES.gpuPackManifest;
 const GPU_PACK_TAG = "gpu-pack";
 const GPU_PACK_REQUIRED = ["cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll"];
 
@@ -263,31 +327,28 @@ function resolveGh() {
   fail("找不到已登录的 GitHub CLI。请安装 gh，并先运行 gh auth login。");
 }
 
-function publish(gh, tag, version, notesPath, files) {
+function publish(gh, tag, version, notesPath, files, forceRepublish = false) {
   const repoArgs = ["-R", `${owner}/${repository}`];
   const view = spawnSync(gh, ["release", "view", tag, ...repoArgs], { stdio: "ignore" });
   if (view.error) fail(`检查 GitHub Release 失败：${view.error.message}`);
 
   if (view.status === 0) {
-    log(`Release ${tag} 已存在，将更新说明并覆盖同名附件。`);
+    if (!forceRepublish) {
+      fail(
+        `Release ${tag} 已存在。同一版本号只允许发布一次：重复上传会复用同一个下载地址，` +
+          "GitHub CDN 可能继续回吐旧文件，导致用户端「sha512 校验失败」。\n" +
+          "请先升版本号（例如 0.2.1 -> 0.2.2）再发；确需覆盖同一版本时，加 --force-republish。"
+      );
+    }
+    log(`Release ${tag} 已存在，按 --force-republish 覆盖（注意镜像/CDN 可能仍返回旧文件）。`);
     run(gh, ["release", "edit", tag, ...repoArgs, "--title", tag, "--notes-file", notesPath], repoRoot);
   } else {
     log(`创建 Release ${tag}。`);
     run(gh, ["release", "create", tag, ...repoArgs, "--title", tag, "--notes-file", notesPath], repoRoot);
   }
-  const releaseDir = path.dirname(files[0]);
+  // 直接按规范文件名上传，不做任何复制/改名（改名会留下旧副本，正是 v0.2.0 校验失败的根因）
   const uploadArgs = files.map((file) => {
-    const lower = file.toLowerCase();
-    if (lower.endsWith(".exe")) {
-      const target = path.join(releaseDir, `${repository}-setup-${version}.exe`);
-      if (file !== target) fs.copyFileSync(file, target);
-      return target;
-    }
-    if (lower.endsWith(".exe.blockmap")) {
-      const target = path.join(releaseDir, `${repository}-setup-${version}.exe.blockmap`);
-      if (file !== target) fs.copyFileSync(file, target);
-      return target;
-    }
+    assertAssetName(path.basename(file));
     return file;
   });
   run(gh, ["release", "upload", tag, ...repoArgs, ...uploadArgs, "--clobber"], repoRoot);
@@ -299,24 +360,26 @@ function main() {
     console.log(HELP);
     return;
   }
-  const allowed = new Set(["--full", "--dry-run", "--gpu-pack"]);
+  const allowed = new Set(["--full", "--dry-run", "--gpu-pack", "--build-only", "--force-republish"]);
   const unknown = args.filter((arg) => !allowed.has(arg));
   if (unknown.length) fail(`不认识的参数：${unknown.join(", ")}。请运行 --help 查看用法。`);
-  if (args.filter((arg) => arg === "--full").length > 1 ||
-      args.filter((arg) => arg === "--dry-run").length > 1 ||
-      args.filter((arg) => arg === "--gpu-pack").length > 1) {
-    fail("参数重复，请运行 --help 查看用法。");
+  for (const flag of ["--full", "--dry-run", "--gpu-pack", "--build-only", "--force-republish"]) {
+    if (args.filter((arg) => arg === flag).length > 1) {
+      fail("参数重复，请运行 --help 查看用法。");
+    }
   }
 
   const fullMode = args.includes("--full");
   const dryRun = args.includes("--dry-run");
+  const buildOnly = args.includes("--build-only");
+  const forceRepublish = args.includes("--force-republish");
   const gpuPackMode = args.includes("--gpu-pack");
   const gpuPackOnly = gpuPackMode && !fullMode;
   const { version, tag, notesPath } = readReleaseInfo();
   const releaseDir = path.join(appDir, "release");
   const bundleFiles = [
-    path.join(releaseDir, "ui-bundle.zip"),
-    path.join(releaseDir, "ui-bundle.json"),
+    path.join(releaseDir, ASSET_NAMES.uiBundle),
+    path.join(releaseDir, ASSET_NAMES.uiManifest),
   ];
   log(`版本检查通过：${tag}。`);
   log("RELEASE_NOTES.md 存在且有内容。");
@@ -324,7 +387,7 @@ function main() {
   if (dryRun) {
     const plannedFiles = [
       ...(gpuPackOnly ? [] : bundleFiles),
-      ...(fullMode ? findInstallerArtifacts(version) : []),
+      ...(fullMode ? resolveInstallerArtifacts(version) : []),
       ...(gpuPackMode
         ? [path.join(releaseDir, GPU_PACK_FILE), path.join(releaseDir, GPU_PACK_MANIFEST)]
         : []),
@@ -335,7 +398,7 @@ function main() {
     return;
   }
 
-  const gh = resolveGh();
+  const gh = buildOnly ? "" : resolveGh();
   if (gpuPackOnly) {
     log(`开始生成显卡加速包：${tag}。`);
   } else if (fullMode) {
@@ -379,19 +442,28 @@ function main() {
     }
     run("node", ["scripts/prepare-ui-bundle.mjs", "--package-bundle"], appDir);
 
-    const uploadFiles = [...bundleFiles, ...(fullMode ? findInstallerArtifacts(version) : [])];
+    const uploadFiles = [...bundleFiles, ...(fullMode ? resolveInstallerArtifacts(version) : [])];
     verifyFiles(uploadFiles);
-    log(`将发布 ${uploadFiles.length} 个核心产物：`);
+    log(`本次产物 ${uploadFiles.length} 个：`);
     for (const file of uploadFiles) {
+      assertAssetName(path.basename(file));
       const size = (fs.statSync(file).size / 1024 / 1024).toFixed(2);
       log(`  ${path.basename(file)}（${size} MB）`);
     }
-    publish(gh, tag, version, notesPath, uploadFiles);
+    if (buildOnly) {
+      log("仅构建模式：已跳过 GitHub 上传。产物命名规范校验通过。");
+      return;
+    }
+    publish(gh, tag, version, notesPath, uploadFiles, forceRepublish);
     log(`${tag} 本地打包并通过 gh 直传完成。`);
   }
 
   if (gpuPackMode) {
     const { zipPath, manifestPath } = buildGpuPack(version);
+    if (buildOnly) {
+      log("仅构建模式：已生成加速包，跳过上传。");
+      return;
+    }
     const repoArgs = ["-R", `${owner}/${repository}`];
     // 加速包挂在固定的 gpu-pack 标签下，跨版本复用，避免每次发版都重传 1 GB
     const packTag = GPU_PACK_TAG;

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, Download, FolderOpen, KeyRound, Palette, RefreshCw, RotateCw, Settings, Sparkles, Trash2, Wifi, Zap } from "lucide-react";
+import { Archive, Copy, Download, FolderOpen, KeyRound, Palette, RefreshCw, RotateCw, Settings, Sparkles, Star, Trash2, Wifi, Zap } from "lucide-react";
 import { RhineHeaderTelemetry, RhinePanelFrame, RhineSelect, RhineToggle } from "./RhineDecorations";
 import { BOOT_INTRO_MODE_KEY, type BootIntroMode } from "./RhineBootIntro";
 import { TechTooltip } from "./TechTooltip";
@@ -87,6 +87,32 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [gpuError, setGpuError] = useState<string | null>(null);
   const [asrTest, setAsrTest] = useState<{ ok: boolean; message: string } | null>(null);
   const [asrTesting, setAsrTesting] = useState(false);
+  const [promoCopied, setPromoCopied] = useState(false);
+
+  const GITHUB_REPO_URL = "https://github.com/jingyao233/yanhe-terminal";
+  const GITHUB_ISSUE_URL = "https://github.com/jingyao233/yanhe-terminal/issues/new/choose";
+  const PROMO_TEXT =
+    "推荐一个延河课堂录播整理工具「延河终端」：单节/批量拉课，自动抽 PPT 去重，显卡加速语音转写，AI 生成带公式和流程图的笔记，还能全库检索。全程本地保存，开源免费。\n" +
+    "https://github.com/jingyao233/yanhe-terminal";
+
+  const openExternalLink = (url: string) => {
+    const api = window.yanheDesktop?.openExternal;
+    if (api) {
+      void api(url);
+      return;
+    }
+    window.open(url, "_blank", "noopener,noreferrer");
+  };
+
+  const handleCopyPromo = async () => {
+    try {
+      await navigator.clipboard.writeText(PROMO_TEXT);
+      setPromoCopied(true);
+      setTimeout(() => setPromoCopied(false), 2200);
+    } catch {
+      setPromoCopied(false);
+    }
+  };
 
   const llmPresets = [
     {
@@ -1252,6 +1278,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {appUpdate.releaseNotes}
               </div>
             )}
+          </div>
+
+          <div className="mt-3 border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5">
+            <div className="mb-1.5 flex items-center gap-2 text-xs font-bold text-[var(--rl-ink-2)]">
+              <Star className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+              喜欢这个工具？帮它被更多人看见
+            </div>
+            <div className="mb-2.5 text-[11px] leading-relaxed text-[var(--rl-muted)]">
+              这是个人开源项目，没有推广预算。一个 Star、一条 Issue、一次转发，都比投广告管用。
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openExternalLink(GITHUB_REPO_URL)}
+                className="flex items-center gap-1 bg-[var(--rl-signal)] px-3 py-1 text-[11px] font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+              >
+                <Star className="h-3 w-3" /> 去 GitHub 点 Star
+              </button>
+              <button
+                type="button"
+                onClick={() => openExternalLink(GITHUB_ISSUE_URL)}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+              >
+                反馈问题 / 提建议
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleCopyPromo()}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+              >
+                <Copy className="h-3 w-3" /> 复制推荐文案
+              </button>
+              {promoCopied && (
+                <span className="text-[11px] font-semibold text-emerald-500">
+                  已复制，可直接粘到群聊 / 朋友圈
+                </span>
+              )}
+            </div>
           </div>
         </RhinePanelFrame>
       </div>
