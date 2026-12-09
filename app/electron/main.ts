@@ -4,6 +4,8 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import path from "node:path";
 import fs from "node:fs";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
 
 let mainWindow: BrowserWindow | null = null;
 let engineProcess: ChildProcess | null = null;
@@ -251,11 +253,87 @@ function getActiveUiOverride(): { indexHtml: string; version: string; baseHash: 
   }
 }
 
+const AUTO_MIRROR = "auto";
+// 实测排序：ghfast 最快，直连次之，ghproxy 偏慢
+const MIRROR_CANDIDATES = ["https://ghfast.top/", "", "https://ghproxy.net/"];
+const mirrorSpeedCache = new Map<string, string>();
+
 function applyMirrorPrefix(rawUrl: string, mirrorPrefix?: string): string {
   const prefix = (mirrorPrefix || "").trim();
-  if (!prefix) return rawUrl;
+  if (!prefix || prefix === AUTO_MIRROR) return rawUrl;
   const normalized = prefix.endsWith("/") ? prefix : `${prefix}/`;
   return `${normalized}${rawUrl}`;
+}
+
+async function probeMirrorSpeed(rawUrl: string, prefix: string): Promise<number> {
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), {
+      headers: { Range: "bytes=0-262143", "User-Agent": "yanhe-mirror-probe" },
+      signal: controller.signal,
+    });
+    if (!resp.ok && resp.status !== 206) return 0;
+    const reader = resp.body?.getReader();
+    let got = 0;
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value?.length || 0;
+      if (got >= 262144) break;
+    }
+    const seconds = Math.max(0.15, (Date.now() - started) / 1000);
+    return got / seconds;
+  } catch {
+    return 0;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveMirrorPrefix(rawUrl: string, preferred?: string): Promise<string> {
+  // 用户明确选了某条线路就照办；选「自动」则实测挑最快，并按 URL 缓存结果
+  const wanted = (preferred || "").trim();
+  if (wanted && wanted !== AUTO_MIRROR) return wanted;
+  const cached = mirrorSpeedCache.get(rawUrl);
+  if (cached !== undefined) return cached;
+  let bestPrefix = "";
+  let bestSpeed = 0;
+  for (const prefix of MIRROR_CANDIDATES) {
+    const speed = await probeMirrorSpeed(rawUrl, prefix);
+    if (speed > bestSpeed) {
+      bestSpeed = speed;
+      bestPrefix = prefix;
+    }
+  }
+  mirrorSpeedCache.set(rawUrl, bestPrefix);
+  sendGpuEvent({
+    type: "mirror",
+    message: bestPrefix
+      ? `已自动选择最快镜像线路（${Math.round(bestSpeed / 1024)} KB/s）`
+      : "各线路均不理想，已使用默认线路",
+  });
+  return bestPrefix;
+}
+
+async function fetchWithMirrorFallback(
+  rawUrl: string,
+  preferred: string | undefined,
+  init: RequestInit = {}
+): Promise<Response | null> {
+  // 先按用户选择（或自动测速）挑一条线，失败再依次尝试其余线路
+  const chosen = await resolveMirrorPrefix(rawUrl, preferred);
+  const order = Array.from(new Set([chosen, "", "https://ghfast.top/", "https://ghproxy.net/"]));
+  for (const prefix of order) {
+    try {
+      const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), init);
+      if (resp.ok) return resp;
+    } catch {
+      // 换下一条线路重试
+    }
+  }
+  return null;
 }
 
 function parseRepoSlug(repo?: string): { owner: string; repoName: string } {
@@ -343,12 +421,11 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
   // 1. Try lightweight UI-bundle fast path first
   try {
     const rawManifestUrl = `https://github.com/${owner}/${repoName}/releases/latest/download/ui-bundle.json`;
-    const manifestUrl = applyMirrorPrefix(rawManifestUrl, mirrorPrefix);
-    const resp = await fetch(manifestUrl, {
+    const resp = await fetchWithMirrorFallback(rawManifestUrl, mirrorPrefix, {
       signal: AbortSignal.timeout(12000),
       headers: { "User-Agent": "yanhe-terminal-updater" },
     });
-    if (resp.ok) {
+    if (resp && resp.ok) {
       const manifest = (await resp.json()) as {
         version?: string;
         base_hash?: string;
@@ -401,11 +478,12 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
 
   // 2. Fallback to full installer via electron-updater (also supports mirror prefix)
   try {
-    if (mirrorPrefix && mirrorPrefix.trim()) {
-      const baseReleaseUrl = `https://github.com/${owner}/${repoName}/releases/latest/download`;
+    const baseReleaseUrl = `https://github.com/${owner}/${repoName}/releases/latest/download`;
+    const resolvedPrefix = await resolveMirrorPrefix(baseReleaseUrl, mirrorPrefix);
+    if (resolvedPrefix && resolvedPrefix.trim()) {
       autoUpdater.setFeedURL({
         provider: "generic",
-        url: applyMirrorPrefix(baseReleaseUrl, mirrorPrefix),
+        url: applyMirrorPrefix(baseReleaseUrl, resolvedPrefix),
       });
     } else {
       autoUpdater.setFeedURL({ provider: "github", owner, repo: repoName });
@@ -447,18 +525,17 @@ ipcMain.handle("app:download-packaged-update", async (_e, mirrorPrefix?: string)
     const stagingDir = path.join(app.getPath("userData"), "ui-override-staging");
     const targetDir = getUiOverrideDir();
     try {
-      const url = applyMirrorPrefix(bundle.downloadUrl, mirrorPrefix);
       sendUpdateEvent({
         type: "progress",
         percent: 8,
         message: `正在拉取轻量界面包 v${bundle.version}...`,
       });
-      const resp = await fetch(url, {
+      const resp = await fetchWithMirrorFallback(bundle.downloadUrl, mirrorPrefix, {
         signal: AbortSignal.timeout(120000),
         headers: { "User-Agent": "yanhe-terminal-updater" },
       });
-      if (!resp.ok || !resp.body) {
-        throw new Error(`下载失败（HTTP ${resp.status}），请尝试切换镜像源或使用直连`);
+      if (!resp || !resp.body) {
+        throw new Error("下载失败（各线路均不可用），请稍后重试或改用直连");
       }
       const total = Number(resp.headers.get("content-length") || bundle.size || 0);
       const chunks: Buffer[] = [];
@@ -556,6 +633,99 @@ ipcMain.handle("app:download-packaged-update", async (_e, mirrorPrefix?: string)
     return { ok: true };
   } catch (err: any) {
     return { ok: false, message: `下载安装包失败：${err?.message || String(err)}` };
+  }
+});
+
+const GPU_PACK_MANIFEST = "gpu-pack.json";
+
+function sendGpuEvent(payload: Record<string, unknown>): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("gpu:progress", payload);
+  }
+}
+
+ipcMain.handle("gpu:download-pack", async (_e, repo?: string, mirrorPrefix?: string) => {
+  // 下载可选的显卡加速包；下载、镜像、指纹校验与界面包走同一套机制
+  const { owner, repoName } = parseRepoSlug(repo);
+  // 加速包放在固定的 gpu-pack 标签下，跨版本复用，不必每次发版都重传 1 GB
+  const releaseBase = `https://github.com/${owner}/${repoName}/releases/download/gpu-pack`;
+  const zipPath = path.join(app.getPath("userData"), "gpu-pack.zip");
+  try {
+    sendGpuEvent({ type: "progress", percent: 2, message: "正在获取显卡加速包清单（自动选择最快线路）..." });
+    const manifestResp = await fetchWithMirrorFallback(`${releaseBase}/${GPU_PACK_MANIFEST}`, mirrorPrefix, {
+      signal: AbortSignal.timeout(20000),
+      headers: { "User-Agent": "yanhe-terminal-gpu-pack" },
+    });
+    if (!manifestResp) {
+      throw new Error("获取加速包清单失败（各线路均不可用）：当前版本可能还未提供加速包，请稍后再试或改用本地安装");
+    }
+    const manifest = (await manifestResp.json()) as { file?: string; sha256?: string; size?: number };
+    const fileName = String(manifest.file || "").trim();
+    const expectedSha = String(manifest.sha256 || "").trim().toLowerCase();
+    if (!fileName || !expectedSha) {
+      throw new Error("加速包清单内容不完整（缺少文件名或校验码），已中止下载");
+    }
+
+    sendGpuEvent({ type: "progress", percent: 4, message: "正在下载显卡加速包，请保持网络连接..." });
+    const resp = await fetchWithMirrorFallback(`${releaseBase}/${fileName}`, mirrorPrefix, {
+      signal: AbortSignal.timeout(1000 * 60 * 60),
+      headers: { "User-Agent": "yanhe-terminal-gpu-pack" },
+    });
+    if (!resp || !resp.body) {
+      throw new Error("加速包下载失败（各线路均不可用），请稍后重试或改用「从本地文件安装」");
+    }
+
+    const total = Number(resp.headers.get("content-length") || manifest.size || 0);
+    const hash = crypto.createHash("sha256");
+    let received = 0;
+    let lastEmit = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _enc, cb) {
+        received += chunk.length;
+        hash.update(chunk);
+        const now = Date.now();
+        if (now - lastEmit >= 400) {
+          lastEmit = now;
+          if (total > 0) {
+            const pct = Math.min(96, Math.max(4, Math.round((received / total) * 92) + 4));
+            sendGpuEvent({
+              type: "progress",
+              percent: pct,
+              message: `正在下载显卡加速包 (${pct}%) · 已下载 ${(received / 1048576).toFixed(0)} MB`,
+            });
+          } else {
+            sendGpuEvent({
+              type: "progress",
+              percent: 50,
+              message: `正在下载显卡加速包 · 已下载 ${(received / 1048576).toFixed(0)} MB`,
+            });
+          }
+        }
+        cb(null, chunk);
+      },
+    });
+
+    await pipeline(Readable.fromWeb(resp.body as any), meter, fs.createWriteStream(zipPath));
+
+    const actualSha = hash.digest("hex");
+    if (actualSha !== expectedSha) {
+      throw new Error("加速包指纹校验失败（镜像站可能返回了异常页面），请切换镜像源或改用直连重试");
+    }
+
+    sendGpuEvent({ type: "progress", percent: 100, message: "加速包下载完成，正在安装..." });
+    return {
+      ok: true,
+      path: zipPath,
+      size_mb: Math.round((received / 1048576) * 10) / 10,
+      sha256: actualSha,
+    };
+  } catch (err: any) {
+    try {
+      if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+    } catch {
+      // 清理失败不影响主流程
+    }
+    return { ok: false, message: err?.message || String(err) };
   }
 });
 

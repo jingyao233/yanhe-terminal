@@ -66,6 +66,11 @@ declare global {
       installPackagedUpdate?: () => Promise<boolean>;
       relaunchApp?: () => Promise<boolean>;
       onUpdateEvent?: (listener: (payload: any) => void) => () => void;
+      downloadGpuPack?: (
+        repo?: string,
+        mirrorPrefix?: string
+      ) => Promise<{ ok: boolean; path?: string; size_mb?: number; sha256?: string; message?: string }>;
+      onGpuProgress?: (listener: (payload: any) => void) => () => void;
       engineUrl: string;
       wsUrl: string;
     };

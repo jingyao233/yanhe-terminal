@@ -6,15 +6,28 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
+from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.storage import SessionPaths
 
 _WHISPER_CACHE: dict[str, Any] = {}
 
 
-def register_nvidia_dlls() -> bool:
-    """Register pip-installed nvidia/*/bin directories on Windows for CTranslate2 CUDA."""
+def _add_dll_dir(folder: Path) -> None:
+    """把目录同时登记进 DLL 搜索路径与 PATH（CTranslate2 是底层懒加载，双保险）。"""
     import os
+
+    try:
+        os.add_dll_directory(str(folder))
+    except Exception:
+        pass
+    entries = os.environ.get("PATH", "").split(os.pathsep)
+    if str(folder) not in entries:
+        os.environ["PATH"] = str(folder) + os.pathsep + os.environ.get("PATH", "")
+
+
+def register_nvidia_dlls(pack_root: Path | None = None) -> bool:
+    """Register CUDA DLL directories: pip-installed nvidia wheels and the optional GPU pack."""
     import sys
 
     found = False
@@ -24,13 +37,24 @@ def register_nvidia_dlls() -> bool:
             continue
         for bin_dir in nvidia_root.glob("*/bin"):
             if bin_dir.is_dir():
-                try:
-                    os.add_dll_directory(str(bin_dir))
-                except Exception:
-                    pass
-                os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
+                _add_dll_dir(bin_dir)
                 found = True
+    if pack_root is not None:
+        from yanhe_engine.kernel import gpu_pack
+
+        if gpu_pack.activate(pack_root):
+            found = True
     return found
+
+
+def cuda_runtime_available(pack_root: Path | None = None) -> bool:
+    """Whether CUDA runtime DLLs can be located (without loading any model)."""
+    return register_nvidia_dlls(pack_root)
+
+
+def clear_whisper_cache() -> None:
+    """Drop cached models so a newly installed/removed GPU pack takes effect immediately."""
+    _WHISPER_CACHE.clear()
 
 
 def _silero_vad_available() -> bool:
@@ -105,7 +129,7 @@ def transcribe_with_faster_whisper(
         except Exception as exc:
             emit("asr", 81.5, f"本地 SenseVoice 不可用 ({exc})，自动切换至 Faster-Whisper...")
 
-    has_cuda_dlls = register_nvidia_dlls()
+    has_cuda_dlls = register_nvidia_dlls(gpu_pack.pack_dir(session_paths.root.parents[2]))
     from faster_whisper import BatchedInferencePipeline, WhisperModel  # type: ignore
 
     os.environ.setdefault("HF_ENDPOINT", "https://hf-mirror.com")

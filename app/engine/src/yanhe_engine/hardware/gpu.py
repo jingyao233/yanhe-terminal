@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 from typing import Any
 
 
@@ -44,11 +45,28 @@ def _probe_nvidia_smi() -> tuple[str, int] | None:
         return None
 
 
-def probe_hardware(prefer_gpu: bool = True, policy: str = "auto") -> GpuStatus:
+def _cuda_pack_ready(cuda_pack_dir: Path | None) -> bool:
+    """可选的 CUDA 加速包是否已安装（装了就说明语音识别能走显卡）。"""
+    if cuda_pack_dir is None:
+        return False
+    try:
+        from yanhe_engine.kernel import gpu_pack
+
+        return gpu_pack.is_installed(cuda_pack_dir)
+    except Exception:
+        return False
+
+
+def probe_hardware(
+    prefer_gpu: bool = True,
+    policy: str = "auto",
+    cuda_pack_dir: Path | None = None,
+) -> GpuStatus:
     """Detect available GPU acceleration (CUDA / DirectML / MPS / CPU)."""
     torch_cuda = False
     torch_mps = False
     torch_device_name = ""
+    pack_cuda = _cuda_pack_ready(cuda_pack_dir)
     try:
         import torch  # type: ignore
 
@@ -80,7 +98,7 @@ def probe_hardware(prefer_gpu: bool = True, policy: str = "auto") -> GpuStatus:
             notes="已按配置强制使用 CPU 模式",
         )
 
-    if (policy in ("auto", "cuda")) and (torch_cuda or "CUDAExecutionProvider" in onnx_providers):
+    if (policy in ("auto", "cuda")) and (torch_cuda or "CUDAExecutionProvider" in onnx_providers or pack_cuda):
         name = torch_device_name or (nvidia_info[0] if nvidia_info else "NVIDIA CUDA GPU")
         vram = nvidia_info[1] if nvidia_info else None
         return GpuStatus(
@@ -90,7 +108,7 @@ def probe_hardware(prefer_gpu: bool = True, policy: str = "auto") -> GpuStatus:
             vram_mb=vram,
             torch_cuda=torch_cuda,
             onnx_providers=onnx_providers,
-            notes="CUDA 硬件加速已就绪",
+            notes="CUDA 硬件加速已就绪（来源：加速包）" if pack_cuda and not torch_cuda else "CUDA 硬件加速已就绪",
         )
 
     if (policy in ("auto", "directml")) and "DmlExecutionProvider" in onnx_providers:

@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from yanhe_engine.hardware.gpu import probe_hardware
+from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.cache import StageCache, compute_params_hash
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.storage import SessionPaths
@@ -72,7 +73,11 @@ def run_phase0_pipeline(
     t0 = time.perf_counter()
     session_paths.ensure_dirs()
     cache = StageCache(session_paths.cache)
-    hw = probe_hardware(prefer_gpu=cfg.hardware.prefer_gpu, policy=cfg.hardware.device_policy)
+    hw = probe_hardware(
+        prefer_gpu=cfg.hardware.prefer_gpu,
+        policy=cfg.hardware.device_policy,
+        cuda_pack_dir=gpu_pack.pack_dir(session_paths.root.parents[2]),
+    )
     hub = UnifiedModelHub(cfg.llm, llm_api_key)
 
     def emit(stage: str, percent: float, message: str, **extra: Any) -> None:

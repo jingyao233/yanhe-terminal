@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -14,10 +15,13 @@ const HELP = `延河终端本地发版工具
 用法（请在 app/ 目录运行）：
   node scripts/release-local.mjs [--dry-run]
   node scripts/release-local.mjs --full [--dry-run]
+  node scripts/release-local.mjs --gpu-pack
+  node scripts/release-local.mjs --full --gpu-pack
   node scripts/release-local.mjs --help
 
 默认模式：本地编译前端，生成并发布 ui-bundle.zip 与 ui-bundle.json。
 --full：另外本地打包 Python 引擎和 Electron 安装程序，共发布五类产物。
+--gpu-pack：把开发环境里的 CUDA 运行库压成显卡加速包并上传（约 1 GB，单独发布）。
 --dry-run：只检查版本、更新说明和已有完整模式产物；不构建、不运行 gh、不上传。
 --help：显示此说明，不做其他操作。
 
@@ -149,6 +153,107 @@ function verifyFiles(files) {
   }
 }
 
+const GPU_PACK_PACKAGES = ["cublas", "cudnn", "cuda_nvrtc"];
+const GPU_PACK_FILE = "gpu-pack-cuda12-win-x64.zip";
+const GPU_PACK_MANIFEST = "gpu-pack.json";
+const GPU_PACK_TAG = "gpu-pack";
+const GPU_PACK_REQUIRED = ["cublas64_12.dll", "cublasLt64_12.dll", "cudnn64_9.dll"];
+
+function find7zip() {
+  // 7-Zip 的 LZMA 压缩比 .NET 自带 Deflate 小约 28%，能显著减少上传与下载量
+  for (const candidate of [
+    path.join(appDir, "node_modules", "electron-winstaller", "vendor", "7z.exe"),
+    "C:\\Program Files\\7-Zip\\7z.exe",
+    "C:\\Program Files (x86)\\7-Zip\\7z.exe",
+  ]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  const probe = spawnSync("7z", ["i"], { stdio: "ignore" });
+  return probe.status === 0 ? "7z" : "";
+}
+
+function buildGpuPack(version) {
+  // 把开发环境里的 CUDA 运行库抽成「可选加速包」，主安装包保持轻量
+  const source = path.join(appDir, "engine", ".venv", "Lib", "site-packages", "nvidia");
+  if (!fs.existsSync(source)) {
+    fail("找不到开发环境里的 CUDA 运行库（engine/.venv/.../nvidia），无法生成显卡加速包。");
+  }
+  const stage = path.join(appDir, "build", "gpu-pack");
+  const zipPath = path.join(appDir, "release", GPU_PACK_FILE);
+  fs.rmSync(stage, { recursive: true, force: true });
+  fs.mkdirSync(stage, { recursive: true });
+  fs.mkdirSync(path.dirname(zipPath), { recursive: true });
+
+  let copied = 0;
+  for (const pkg of GPU_PACK_PACKAGES) {
+    const bin = path.join(source, pkg, "bin");
+    if (!fs.existsSync(bin)) {
+      log(`加速包缺少组件 ${pkg}，已跳过。`);
+      continue;
+    }
+    for (const name of fs.readdirSync(bin)) {
+      if (!name.toLowerCase().endsWith(".dll")) continue;
+      fs.copyFileSync(path.join(bin, name), path.join(stage, name));
+      copied += 1;
+    }
+  }
+  if (copied === 0) fail("没有从开发环境收集到任何 CUDA 动态库，加速包生成中止。");
+  for (const required of GPU_PACK_REQUIRED) {
+    if (!fs.existsSync(path.join(stage, required))) {
+      fail(`加速包缺少关键文件 ${required}，已中止（绝不上传残缺加速包）。`);
+    }
+  }
+  const stagedBytes = fs
+    .readdirSync(stage)
+    .reduce((sum, name) => sum + fs.statSync(path.join(stage, name)).size, 0);
+  log(`已收集 ${copied} 个动态库，共 ${(stagedBytes / 1024 / 1024).toFixed(0)} MB，开始压缩（约需数分钟）...`);
+
+  if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+  const sevenZip = find7zip();
+  if (sevenZip) {
+    // LZMA：体积比 Deflate 小约 28%，显著减少用户下载量；解压约 1 分钟
+    log("使用 7-Zip LZMA 压缩（体积最小，用户下载最省流量）...");
+    run(
+      sevenZip,
+      ["a", "-tzip", "-mx=9", "-mm=LZMA", "-mmt=16", zipPath, path.join(stage, "*")],
+      repoRoot
+    );
+  } else {
+    log("未找到 7-Zip，回退到系统自带 Deflate 压缩（体积会大 28% 左右）。");
+    run("powershell.exe", [
+      "-NoProfile",
+      "-Command",
+      `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory('${stage.replace(/'/g, "''")}', '${zipPath.replace(/'/g, "''")}', [System.IO.Compression.CompressionLevel]::Optimal, $false)`,
+    ], repoRoot);
+  }
+
+  const buffer = fs.readFileSync(zipPath);
+  const sha256 = crypto.createHash("sha256").update(buffer).digest("hex");
+  const manifestPath = path.join(appDir, "release", GPU_PACK_MANIFEST);
+  fs.writeFileSync(
+    manifestPath,
+    JSON.stringify(
+      {
+        version,
+        file: GPU_PACK_FILE,
+        sha256,
+        size: buffer.length,
+        cuda: "12",
+        cudnn: "9",
+        built_at: new Date().toISOString(),
+      },
+      null,
+      2
+    ),
+    "utf-8"
+  );
+  log(
+    `显卡加速包已生成：${GPU_PACK_FILE}（${(buffer.length / 1024 / 1024).toFixed(0)} MB，sha256=${sha256.slice(0, 12)}...）`
+  );
+  fs.rmSync(stage, { recursive: true, force: true });
+  return { zipPath, manifestPath };
+}
+
 function resolveGh() {
   const options = ["gh", "C:\\Program Files\\GitHub CLI\\gh.exe"];
   for (const executable of options) {
@@ -194,16 +299,19 @@ function main() {
     console.log(HELP);
     return;
   }
-  const allowed = new Set(["--full", "--dry-run"]);
+  const allowed = new Set(["--full", "--dry-run", "--gpu-pack"]);
   const unknown = args.filter((arg) => !allowed.has(arg));
   if (unknown.length) fail(`不认识的参数：${unknown.join(", ")}。请运行 --help 查看用法。`);
   if (args.filter((arg) => arg === "--full").length > 1 ||
-      args.filter((arg) => arg === "--dry-run").length > 1) {
+      args.filter((arg) => arg === "--dry-run").length > 1 ||
+      args.filter((arg) => arg === "--gpu-pack").length > 1) {
     fail("参数重复，请运行 --help 查看用法。");
   }
 
   const fullMode = args.includes("--full");
   const dryRun = args.includes("--dry-run");
+  const gpuPackMode = args.includes("--gpu-pack");
+  const gpuPackOnly = gpuPackMode && !fullMode;
   const { version, tag, notesPath } = readReleaseInfo();
   const releaseDir = path.join(appDir, "release");
   const bundleFiles = [
@@ -214,15 +322,23 @@ function main() {
   log("RELEASE_NOTES.md 存在且有内容。");
 
   if (dryRun) {
-    const plannedFiles = [...bundleFiles, ...(fullMode ? findInstallerArtifacts(version) : [])];
+    const plannedFiles = [
+      ...(gpuPackOnly ? [] : bundleFiles),
+      ...(fullMode ? findInstallerArtifacts(version) : []),
+      ...(gpuPackMode
+        ? [path.join(releaseDir, GPU_PACK_FILE), path.join(releaseDir, GPU_PACK_MANIFEST)]
+        : []),
+    ];
     verifyFiles(plannedFiles);
     log("干跑检查通过；未构建、未调用 gh、未创建或上传 Release。");
-    log(`模式：${fullMode ? "完整发版" : "轻量发版"}；计划产物：${plannedFiles.map((f) => path.basename(f)).join("、")}。`);
+    log(`模式：${gpuPackOnly ? "仅显卡加速包" : fullMode ? "完整发版" : "轻量发版"}${gpuPackMode ? " + 加速包" : ""}；计划产物：${plannedFiles.map((f) => path.basename(f)).join("、")}。`);
     return;
   }
 
   const gh = resolveGh();
-  if (fullMode) {
+  if (gpuPackOnly) {
+    log(`开始生成显卡加速包：${tag}。`);
+  } else if (fullMode) {
     log(`开始完整本地打包：${tag}。`);
     const venvPython = path.join(appDir, "engine", ".venv", "Scripts", "python.exe");
     const python = fs.existsSync(venvPython) ? venvPython : "python";
@@ -251,26 +367,47 @@ function main() {
       "src/yanhe_engine/cli_entry.py",
     ], path.join(appDir, "engine"), false, buildEnv);
     verifyEngineBundle(path.join(appDir, "engine", "dist", "yanhe-engine"));
-  } else {
+  } else if (!gpuPackOnly) {
     log(`开始轻量本地打包：${tag}。`);
   }
 
-  run("node", ["scripts/prepare-ui-bundle.mjs", "--write-base-hash"], appDir);
-  run("npm", ["run", "build"], appDir);
-  if (fullMode) {
-    run("npx", ["electron-builder", "--win", "nsis", "--publish", "never"], appDir);
-  }
-  run("node", ["scripts/prepare-ui-bundle.mjs", "--package-bundle"], appDir);
+  if (!gpuPackOnly) {
+    run("node", ["scripts/prepare-ui-bundle.mjs", "--write-base-hash"], appDir);
+    run("npm", ["run", "build"], appDir);
+    if (fullMode) {
+      run("npx", ["electron-builder", "--win", "nsis", "--publish", "never"], appDir);
+    }
+    run("node", ["scripts/prepare-ui-bundle.mjs", "--package-bundle"], appDir);
 
-  const uploadFiles = [...bundleFiles, ...(fullMode ? findInstallerArtifacts(version) : [])];
-  verifyFiles(uploadFiles);
-  log(`将发布 ${uploadFiles.length} 个核心产物：`);
-  for (const file of uploadFiles) {
-    const size = (fs.statSync(file).size / 1024 / 1024).toFixed(2);
-    log(`  ${path.basename(file)}（${size} MB）`);
+    const uploadFiles = [...bundleFiles, ...(fullMode ? findInstallerArtifacts(version) : [])];
+    verifyFiles(uploadFiles);
+    log(`将发布 ${uploadFiles.length} 个核心产物：`);
+    for (const file of uploadFiles) {
+      const size = (fs.statSync(file).size / 1024 / 1024).toFixed(2);
+      log(`  ${path.basename(file)}（${size} MB）`);
+    }
+    publish(gh, tag, version, notesPath, uploadFiles);
+    log(`${tag} 本地打包并通过 gh 直传完成。`);
   }
-  publish(gh, tag, version, notesPath, uploadFiles);
-  log(`${tag} 本地打包并通过 gh 直传完成。`);
+
+  if (gpuPackMode) {
+    const { zipPath, manifestPath } = buildGpuPack(version);
+    const repoArgs = ["-R", `${owner}/${repository}`];
+    // 加速包挂在固定的 gpu-pack 标签下，跨版本复用，避免每次发版都重传 1 GB
+    const packTag = GPU_PACK_TAG;
+    const view = spawnSync(gh, ["release", "view", packTag, ...repoArgs], { stdio: "ignore" });
+    if (view.status !== 0) {
+      log(`创建长驻 Release ${packTag} 用于承载加速包。`);
+      run(gh, [
+        "release", "create", packTag, ...repoArgs,
+        "--title", "显卡加速包（长期有效，请勿删除）",
+        "--notes", "本 Release 存放语音识别显卡加速包，供客户端按需下载。加速包与具体软件版本无关，可跨版本复用；删除会导致已装用户无法重新下载。",
+      ], repoRoot);
+    }
+    log("正在上传显卡加速包（约 1 GB，请耐心等待）...");
+    run(gh, ["release", "upload", packTag, ...repoArgs, zipPath, manifestPath, "--clobber"], repoRoot);
+    log(`显卡加速包已发布到 ${packTag}，后续版本无需重传。`);
+  }
 }
 
 try {

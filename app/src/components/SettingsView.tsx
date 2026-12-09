@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from "react";
-import { Archive, Download, FolderOpen, KeyRound, Palette, RefreshCw, RotateCw, Settings, Sparkles, Wifi } from "lucide-react";
+import { Archive, Download, FolderOpen, KeyRound, Palette, RefreshCw, RotateCw, Settings, Sparkles, Trash2, Wifi, Zap } from "lucide-react";
 import { RhineHeaderTelemetry, RhinePanelFrame, RhineSelect, RhineToggle } from "./RhineDecorations";
 import { BOOT_INTRO_MODE_KEY, type BootIntroMode } from "./RhineBootIntro";
 import { TechTooltip } from "./TechTooltip";
@@ -80,6 +80,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [updateMirror, setUpdateMirror] = useState<string>("");
   const [updateConfigSaved, setUpdateConfigSaved] = useState(false);
   const [customLlmModelMode, setCustomLlmModelMode] = useState(false);
+  const [gpuStatus, setGpuStatus] = useState<any>(null);
+  const [gpuBusy, setGpuBusy] = useState(false);
+  const [gpuPercent, setGpuPercent] = useState(0);
+  const [gpuMessage, setGpuMessage] = useState("");
+  const [gpuError, setGpuError] = useState<string | null>(null);
+  const [asrTest, setAsrTest] = useState<{ ok: boolean; message: string } | null>(null);
+  const [asrTesting, setAsrTesting] = useState(false);
 
   const llmPresets = [
     {
@@ -150,20 +157,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     (Boolean(currentLlmModel) && !presetModelValues.includes(currentLlmModel));
 
   const mirrorPresets = [
+    { id: "auto", label: "自动选择最快线路（推荐）", prefix: "auto" },
     { id: "direct", label: "GitHub 官方直连", prefix: "" },
-    { id: "ghfast", label: "ghfast.top 镜像加速（推荐）", prefix: "https://ghfast.top/" },
+    { id: "ghfast", label: "ghfast.top 镜像加速（实测最快）", prefix: "https://ghfast.top/" },
     { id: "ghproxy", label: "ghproxy.net 镜像加速", prefix: "https://ghproxy.net/" },
-    { id: "ghproxy_com", label: "mirror.ghproxy.com 镜像", prefix: "https://mirror.ghproxy.com/" },
+    { id: "ghproxy_com", label: "mirror.ghproxy.com 镜像（可能已失效）", prefix: "https://mirror.ghproxy.com/" },
   ];
 
   useEffect(() => {
     const cfgMirror = config?.update?.mirror_prefix;
-    if (typeof cfgMirror === "string") {
+    if (typeof cfgMirror === "string" && cfgMirror.trim()) {
       setUpdateMirror(cfgMirror);
       localStorage.setItem("yanhe_update_mirror", cfgMirror);
     } else {
-      const saved = localStorage.getItem("yanhe_update_mirror") || "";
-      if (saved) setUpdateMirror(saved);
+      const saved = localStorage.getItem("yanhe_update_mirror");
+      // 未显式选择过就默认「自动挑最快线路」
+      setUpdateMirror(saved && saved.trim() ? saved : "auto");
     }
   }, [config?.update?.mirror_prefix]);
 
@@ -243,6 +252,119 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const themeChoices = THEME_REGISTRY;
+
+  const refreshGpuStatus = React.useCallback(async () => {
+    try {
+      const res = await fetch(`${engineUrl}/api/gpu/status`);
+      if (res.ok) setGpuStatus(await res.json());
+    } catch {
+      // 引擎尚未就绪时静默忽略，等下一次轮询
+    }
+  }, [engineUrl]);
+
+  useEffect(() => {
+    void refreshGpuStatus();
+  }, [refreshGpuStatus]);
+
+  useEffect(() => {
+    const unsubscribe = window.yanheDesktop?.onGpuProgress?.((ev: any) => {
+      if (typeof ev?.percent === "number") setGpuPercent(ev.percent);
+      if (ev?.message) setGpuMessage(String(ev.message));
+    });
+    return () => unsubscribe?.();
+  }, []);
+
+  const installGpuZip = async (zipPath: string) => {
+    setGpuMessage("正在校验并解压加速包（约需 1 分钟）...");
+    const res = await fetch(`${engineUrl}/api/gpu/install`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ zip_path: zipPath }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.detail || `安装失败（HTTP ${res.status}）`);
+    return data;
+  };
+
+  const handleDownloadGpuPack = async () => {
+    setGpuError(null);
+    if (!window.yanheDesktop?.downloadGpuPack) {
+      setGpuError("当前环境不支持自动下载（源码模式请改用「从本地文件安装」）");
+      return;
+    }
+    setGpuBusy(true);
+    setGpuPercent(0);
+    setGpuMessage("准备下载显卡加速包...");
+    try {
+      const res = await window.yanheDesktop.downloadGpuPack(undefined, updateMirror || undefined);
+      if (!res?.ok || !res.path) throw new Error(res?.message || "下载失败");
+      await installGpuZip(res.path);
+      await refreshGpuStatus();
+      setGpuMessage("加速包安装完成，下次语音识别会自动改用显卡");
+    } catch (err: any) {
+      setGpuError(err?.message || String(err));
+    } finally {
+      setGpuBusy(false);
+    }
+  };
+
+  const handleInstallGpuFromFile = async () => {
+    setGpuError(null);
+    const picked = await window.yanheDesktop?.pickFile([{ name: "显卡加速包", extensions: ["zip"] }]);
+    if (!picked) return;
+    setGpuBusy(true);
+    try {
+      await installGpuZip(picked);
+      await refreshGpuStatus();
+      setGpuMessage("加速包安装完成，下次语音识别会自动改用显卡");
+    } catch (err: any) {
+      setGpuError(err?.message || String(err));
+    } finally {
+      setGpuBusy(false);
+    }
+  };
+
+  const handleUninstallGpuPack = async () => {
+    setGpuError(null);
+    setGpuBusy(true);
+    setGpuMessage("正在卸载加速包...");
+    try {
+      const res = await fetch(`${engineUrl}/api/gpu/uninstall`, { method: "POST" });
+      if (!res.ok) throw new Error(`卸载失败（HTTP ${res.status}）`);
+      await refreshGpuStatus();
+      setGpuMessage("已卸载，语音识别回退到 CPU 模式");
+    } catch (err: any) {
+      setGpuError(err?.message || String(err));
+    } finally {
+      setGpuBusy(false);
+    }
+  };
+
+  const handleTestAsr = async () => {
+    setAsrTesting(true);
+    setAsrTest(null);
+    try {
+      const res = await fetch(`${engineUrl}/api/asr/test`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          base_url: config?.asr?.base_url ?? "",
+          api_key: asrApiKey,
+          model: config?.asr?.model ?? "",
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setAsrTest({ ok: false, message: String(data?.detail || `测试失败（HTTP ${res.status}）`) });
+      } else {
+        setAsrTest({ ok: true, message: String(data?.message || "连接正常") });
+      }
+    } catch {
+      setAsrTest({ ok: false, message: "无法连接本地引擎，请确认软件正在运行" });
+    } finally {
+      setAsrTesting(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -671,6 +793,31 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         保存 ASR Key
                       </button>
                     </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleTestAsr()}
+                        disabled={asrTesting}
+                        className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 py-1.5 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
+                      >
+                        <Wifi className="h-3 w-3" /> {asrTesting ? "测试中..." : "测试连接"}
+                      </button>
+                      {asrTest && (
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            asrTest.ok ? "text-emerald-500" : "text-red-500"
+                          }`}
+                        >
+                          {asrTest.ok ? "✓ " : "✗ "}
+                          {asrTest.message}
+                        </span>
+                      )}
+                      {!asrTest && (
+                        <span className="text-[11px] text-[var(--rl-muted)]">
+                          云端识别可达 100 倍以上速度，按量计费；本地加速包则完全离线
+                        </span>
+                      )}
+                    </div>
                   </>
                 )}
               </div>
@@ -719,6 +866,81 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               label={<TechTooltip termKey="gpu_accel">GPU 硬件加速（硬解抽帧 + CUDA）</TechTooltip>}
               accent="lime"
             />
+            <div className="border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-bold text-[var(--rl-ink-2)]">
+                  <Zap className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                  语音识别显卡加速包（可选）
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void refreshGpuStatus()}
+                  className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                >
+                  <RefreshCw className="h-3 w-3" /> 重新检测
+                </button>
+              </div>
+              <div className="mb-2 text-[11px] leading-relaxed text-[var(--rl-muted)]">
+                {gpuStatus?.installed
+                  ? `已安装（${gpuStatus?.size_mb ?? 0} MB）· 语音识别走显卡，一节课约 5 分钟`
+                  : "未安装 · 语音识别走 CPU，一节课约 40~50 分钟。装好后约 5 分钟（约 0.9 GB，一次下载长期有效，升级软件不会丢；安装约 1 分钟）"}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {gpuStatus?.installed ? (
+                  <>
+                    <span className="border border-emerald-500/60 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-500">
+                      ✓ 显卡加速已就绪
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleUninstallGpuPack()}
+                      disabled={gpuBusy}
+                      className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-muted)] transition-colors hover:border-red-400 hover:text-red-500 disabled:opacity-50"
+                    >
+                      <Trash2 className="h-3 w-3" /> 卸载加速包
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadGpuPack()}
+                      disabled={gpuBusy}
+                      className="flex items-center gap-1 bg-[var(--rl-signal)] px-3 py-1 text-[11px] font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)] disabled:opacity-50"
+                    >
+                      <Download className="h-3 w-3" /> 下载并安装
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleInstallGpuFromFile()}
+                      disabled={gpuBusy}
+                      className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-3 py-1 text-[11px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
+                    >
+                      <FolderOpen className="h-3 w-3" /> 从本地文件安装
+                    </button>
+                  </>
+                )}
+              </div>
+              {gpuBusy && (
+                <div className="mt-2">
+                  <div className="h-1.5 w-full bg-[var(--rl-line)]">
+                    <div
+                      className="h-full bg-[var(--rl-signal)] transition-all"
+                      style={{ width: `${Math.max(3, Math.min(100, gpuPercent))}%` }}
+                    />
+                  </div>
+                  <div className="mt-1 font-mono-tech text-[10px] text-[var(--rl-muted)]">
+                    {gpuMessage || "处理中..."}
+                  </div>
+                </div>
+              )}
+              {!gpuBusy && gpuMessage && (
+                <div className="mt-1.5 text-[11px] text-[var(--rl-muted)]">{gpuMessage}</div>
+              )}
+              {gpuError && (
+                <div className="mt-1.5 text-[11px] font-semibold text-red-500">{gpuError}</div>
+              )}
+            </div>
             <RhineToggle
               checked={config.slides.non_ppt_filter_enabled}
               onChange={(v) =>

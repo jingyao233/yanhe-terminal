@@ -23,6 +23,13 @@ contextBridge.exposeInMainWorld("yanheDesktop", {
     ipcRenderer.on("app:update-event", wrapped);
     return () => ipcRenderer.removeListener("app:update-event", wrapped);
   },
+  downloadGpuPack: (repo?: string, mirrorPrefix?: string) =>
+    ipcRenderer.invoke("gpu:download-pack", repo, mirrorPrefix),
+  onGpuProgress: (listener: (payload: any) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, payload: any) => listener(payload);
+    ipcRenderer.on("gpu:progress", wrapped);
+    return () => ipcRenderer.removeListener("gpu:progress", wrapped);
+  },
   engineUrl: "http://127.0.0.1:18765",
   wsUrl: "ws://127.0.0.1:18765/ws/progress",
 });

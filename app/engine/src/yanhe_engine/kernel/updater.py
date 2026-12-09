@@ -99,7 +99,8 @@ def is_newer_version(remote_ver: str, local_ver: str) -> bool:
 def build_github_url(raw_url: str, mirror_prefix: str = "") -> str:
     """Prefix a GitHub download/raw URL with an optional mirror prefix."""
     prefix = mirror_prefix.strip()
-    if not prefix:
+    # "auto" 是桌面端的自动选线标记；源码模式没有测速逻辑，按官方直连处理
+    if not prefix or prefix == "auto":
         return raw_url
     if not prefix.endswith("/") and not raw_url.startswith("/"):
         prefix = prefix + "/"

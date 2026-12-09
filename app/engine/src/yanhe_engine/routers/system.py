@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from yanhe_engine.hardware.gpu import probe_hardware
+from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.diagnostics import (
     check_token_status,
@@ -30,6 +32,16 @@ class PluginToggleRequest(BaseModel):
     enabled: bool
 
 
+class GpuInstallRequest(BaseModel):
+    zip_path: str = ""
+
+
+class AsrTestRequest(BaseModel):
+    base_url: str = ""
+    api_key: str = ""
+    model: str = ""
+
+
 @router.get("/api/progress")
 def get_progress() -> dict[str, Any]:
     return get_progress_snapshot()
@@ -38,7 +50,11 @@ def get_progress() -> dict[str, Any]:
 @router.get("/api/health")
 def health() -> dict[str, Any]:
     cfg = ctx.config_mgr.load_global()
-    hw = probe_hardware(prefer_gpu=cfg.hardware.prefer_gpu, policy=cfg.hardware.device_policy)
+    hw = probe_hardware(
+        prefer_gpu=cfg.hardware.prefer_gpu,
+        policy=cfg.hardware.device_policy,
+        cuda_pack_dir=gpu_pack.pack_dir(ctx.store.root),
+    )
     return {
         "status": "ok",
         "download_root": str(ctx.store.root),
@@ -117,6 +133,86 @@ def save_asr_auth(body: dict[str, str]) -> dict[str, Any]:
     key = str(body.get("api_key", "")).strip()
     ctx.secret_store.set_asr_api_key(key)
     return {"status": "saved", "has_api_key": bool(key)}
+
+
+@router.get("/api/gpu/status")
+def get_gpu_status() -> dict[str, Any]:
+    """加速包状态：装没装、多大、当前语音识别会走显卡还是 CPU。"""
+    state = gpu_pack.status(ctx.store.root)
+    state["asr_device"] = "cuda" if state["installed"] else "cpu"
+    return state
+
+
+@router.post("/api/gpu/install")
+def install_gpu_pack(req: GpuInstallRequest) -> dict[str, Any]:
+    """安装加速包（zip 由桌面端下载好后把本地路径交给引擎，引擎只负责解压与校验）。"""
+    from yanhe_engine.pipeline.asr_runner import clear_whisper_cache
+
+    zip_path = Path(req.zip_path).expanduser()
+    if not zip_path.is_file():
+        raise HTTPException(status_code=400, detail=f"加速包文件不存在：{zip_path}")
+    try:
+        result = gpu_pack.install_from_zip(zip_path, ctx.store.root)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"安装加速包失败：{exc}") from exc
+    clear_whisper_cache()
+    result["asr_device"] = "cuda" if result.get("status") == "installed" else "cpu"
+    return result
+
+
+@router.post("/api/gpu/uninstall")
+def remove_gpu_pack() -> dict[str, Any]:
+    """卸载加速包，语音识别立即回退到 CPU（缓存模型同步清空）。"""
+    from yanhe_engine.pipeline.asr_runner import clear_whisper_cache
+
+    result = gpu_pack.uninstall(ctx.store.root)
+    clear_whisper_cache()
+    result["asr_device"] = "cpu"
+    return result
+
+
+@router.post("/api/asr/test")
+def test_asr_connection(req: AsrTestRequest) -> dict[str, Any]:
+    """用供应商的 /models 接口做一次最省钱的连通性体检（不消耗识别额度）。"""
+    import time
+
+    import httpx
+
+    cfg = ctx.config_mgr.load_global()
+    base = (req.base_url or cfg.asr.base_url or "").strip().rstrip("/")
+    key = (req.api_key or ctx.secret_store.get_asr_api_key() or "").strip()
+    if not base:
+        raise HTTPException(status_code=400, detail="请先填写语音识别接口地址")
+    if not key:
+        raise HTTPException(status_code=400, detail="请先填写语音识别 API Key")
+
+    started = time.perf_counter()
+    try:
+        resp = httpx.get(f"{base}/models", headers={"Authorization": f"Bearer {key}"}, timeout=15.0)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"连不上识别服务：{exc}") from exc
+    latency_ms = round((time.perf_counter() - started) * 1000, 1)
+
+    if resp.status_code == 401:
+        raise HTTPException(status_code=400, detail="密钥无效（401）：请检查 API Key 是否填错或已失效")
+    if resp.status_code == 403:
+        raise HTTPException(status_code=400, detail="密钥无权限（403）：请确认账号已开通该模型")
+    if resp.status_code >= 400:
+        raise HTTPException(status_code=400, detail=f"识别服务返回异常（HTTP {resp.status_code}）")
+
+    models: list[str] = []
+    try:
+        payload = resp.json()
+        models = [str(item.get("id")) for item in payload.get("data", []) if isinstance(item, dict)]
+    except Exception:
+        pass
+    return {
+        "ok": True,
+        "latency_ms": latency_ms,
+        "base_url": base,
+        "models": models[:20],
+        "message": f"连接正常（{latency_ms:.0f} 毫秒）",
+    }
 
 
 @router.get("/api/auth/yanhe/status")
