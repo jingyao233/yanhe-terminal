@@ -8,6 +8,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from yanhe_engine.kernel.jsonio import JsonReadError, load_json, load_json_or
+
 
 class PluginManifest(BaseModel):
     id: str
@@ -29,16 +31,15 @@ class PluginRegistry:
         self.plugins_dir = plugins_dir
         self.state_file = state_file
         self._plugins: dict[str, PluginManifest] = {}
+        #: Human-readable descriptions of manifests skipped during the last :meth:`scan`.
+        self.scan_errors: list[str] = []
 
     def _load_saved_states(self) -> dict[str, bool]:
         if not self.state_file or not self.state_file.exists():
             return {}
-        try:
-            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
-            if isinstance(raw, dict):
-                return {str(k): bool(v) for k, v in raw.items()}
-        except Exception:
-            pass
+        raw = load_json_or(self.state_file, {})
+        if isinstance(raw, dict):
+            return {str(k): bool(v) for k, v in raw.items()}
         return {}
 
     def _save_states(self) -> None:
@@ -53,12 +54,18 @@ class PluginRegistry:
 
     def scan(self) -> list[PluginManifest]:
         self._plugins.clear()
+        self.scan_errors = []
         if not self.plugins_dir.exists():
             return []
         saved_states = self._load_saved_states()
         for manifest_path in sorted(self.plugins_dir.glob("*/manifest.json")):
-            data = json.loads(manifest_path.read_text(encoding="utf-8"))
-            manifest = PluginManifest.model_validate(data)
+            try:
+                data = load_json(manifest_path)
+                manifest = PluginManifest.model_validate(data)
+            except (OSError, JsonReadError, ValueError) as exc:
+                reason = exc.reason if isinstance(exc, JsonReadError) else str(exc)
+                self.scan_errors.append(f"{manifest_path.parent.name}/manifest.json：{reason}")
+                continue
             if manifest.id in saved_states:
                 manifest = manifest.model_copy(update={"enabled": saved_states[manifest.id]})
             self._plugins[manifest.id] = manifest

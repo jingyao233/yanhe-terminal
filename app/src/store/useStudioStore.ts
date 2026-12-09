@@ -404,7 +404,14 @@ export function useStudioStore() {
         setHardware(hData.hardware);
         setDownloadRoot(hData.download_root);
       }
-      if (cfgRes.ok) setConfig(await cfgRes.json());
+      if (cfgRes.ok) {
+        const cfgData = await cfgRes.json();
+        setConfig(cfgData);
+        // 后端在配置文件损坏并自动恢复默认时，会带一条一次性中文说明，这里如实弹给用户看。
+        if (cfgData && typeof cfgData._warning === "string" && cfgData._warning) {
+          notifyInfo(cfgData._warning);
+        }
+      }
       if (pRes.ok) setPlugins(await pRes.json());
       if (authRes.ok) {
         const aData = await authRes.json();

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 import threading
 from pathlib import Path
 from typing import Any, Callable
@@ -11,6 +13,159 @@ from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.storage import SessionPaths
 
 _WHISPER_CACHE: dict[str, Any] = {}
+
+#: 强特征：出现即判幻觉（这些词在正常课堂讲解里几乎不会出现）。
+_SUBTITLE_STRONG_KEYS: tuple[str, ...] = ("点点栏目",)
+#: 弱特征：短句里出现才判幻觉（避免误杀课程里正常提到的“谢谢观看”之类）。
+_SUBTITLE_WEAK_KEYS: tuple[str, ...] = ("小铃铛", "字幕由", "谢谢观看", "感谢观看")
+#: 「明镜」本身可能只是语音把别的词听错，必须配上这些字幕用语、或整句很短，才算幻觉。
+#: 只放课堂上几乎不会出现的词——“转发/支持”容易和“转发展/支持这个观点”撞车，故意不收。
+_SUBTITLE_CONTEXT_KEYS: tuple[str, ...] = ("订阅", "打赏", "栏目", "点赞")
+_MINGJING_MAX_LEN_NO_CONTEXT = 30
+_SUBTITLE_BOILERPLATE_PAIRS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("点赞", ("订阅", "转发", "打赏", "关注")),
+)
+#: 提示词回声至少要有这么长才算（防“课堂讲解”4 个字被误判）。
+_PROMPT_ECHO_MIN_LEN = 6
+
+#: 结尾多久以内算“片尾”（这些时段的超长低置信段最可疑）。
+_TAIL_WINDOW_SEC = 180.0
+#: 片尾段至少这么长才用置信度判（“下课。”这种 1 秒真话要留住）。
+_TAIL_MIN_DURATION_SEC = 2.0
+#: 片尾判为噪声的门槛（实测校准：真实的尾巴/正课内容至少有一项不达标）。
+_TAIL_MAX_LOGPROB = -0.55
+_TAIL_MIN_NO_SPEECH = 0.5
+#: 初始提示词及其常见碎片：模型会在静音处把它们吐出来，通常粘在真句子尾巴上。
+_PROMPT_FRAGMENTS: tuple[str, ...] = (
+    "以下是大学课堂普通话讲解",
+    "大学课堂普通话讲解",
+    "普通话课堂录音",
+    "大学课堂讲解",
+    "课堂普通话讲解",
+)
+#: 回声指纹匹配的最长时长（同一批解码出来的短句才会共享同一组概率）。
+_ECHO_RESIDUE_MAX_DURATION_SEC = 5.0
+
+
+def _compact(text: str) -> str:
+    return re.sub(r"[\s，,。.!！？?、；;：:·…\"'“”‘’]+", "", text or "")
+
+
+def _looks_like_subtitle_boilerplate(text: str) -> bool:
+    """Detect the classic Whisper hallucination drawn from YouTube subtitle boilerplate."""
+    compact = _compact(text)
+    if not compact:
+        return False
+    if any(key in compact for key in _SUBTITLE_STRONG_KEYS):
+        return True
+    if any(head in compact and any(tail in compact for tail in tails) for head, tails in _SUBTITLE_BOILERPLATE_PAIRS):
+        return True
+    # 「明镜」容易是别的词被听错（真实案例：把航天器讲解听成「明镜与工程」），
+    # 所以只有配上字幕用语、或整句很短时才认定是幻觉。
+    if "明镜" in compact:
+        has_context = any(key in compact for key in _SUBTITLE_CONTEXT_KEYS)
+        if has_context or len(compact) <= _MINGJING_MAX_LEN_NO_CONTEXT:
+            return True
+    return len(compact) <= 16 and any(key in compact for key in _SUBTITLE_WEAK_KEYS)
+
+
+def _strip_prompt_fragments(text: str) -> tuple[str, bool]:
+    """Remove the ASR prompt/eight-second boilerplate glued to the tail of a real sentence.
+
+    Returns ``(remaining_text, stripped_anything)``.  Real lecture speech often survives with the
+    echo appended ("核酸的突变故意导致有些课堂普通话讲解。"), so we cut the echo instead of the
+    whole sentence; the caller only drops the segment when nothing meaningful is left.
+    """
+    out = text
+    stripped = False
+    for fragment in _PROMPT_FRAGMENTS:
+        if fragment in out:
+            out = out.replace(fragment, "")
+            stripped = True
+    if stripped:
+        out = re.sub(r"[\s，,。.!！？?、；;：:]+$", "", out)
+        out = re.sub(r"^[\s，,。.!！？?、；;：:]+", "", out)
+    return out, stripped
+
+
+def _looks_like_prompt_echo(text: str, prompt: str) -> bool:
+    """Detect the model echoing back the `initial_prompt` (it does this on long silences)."""
+    compact = _compact(text)
+    seed = _compact(prompt)
+    if not compact or not seed or len(compact) < _PROMPT_ECHO_MIN_LEN:
+        return False
+    return len(compact) <= max(24, len(seed) * 2) and (seed in compact or compact in seed)
+
+
+def sanitize_transcribed_segments(
+    segments: list[dict[str, Any]],
+    *,
+    total_duration: float = 0.0,
+    prompt: str = "",
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Drop ASR hallucinations while keeping every real sentence.
+
+    Returns ``(kept, dropped)``; each dropped entry carries ``start`` / ``text`` / ``reason`` so the
+    caller can report what happened instead of silently losing content.
+    """
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, Any]] = []
+    tail_from = max(0.0, total_duration - _TAIL_WINDOW_SEC) if total_duration > 0 else float("inf")
+    echo_fingerprint: tuple[Any, Any] | None = None
+
+    for seg in segments:
+        text = str(seg.get("text", "")).strip()
+        if not text:
+            continue
+        start = float(seg.get("start", seg.get("start_sec", 0.0)))
+        end = float(seg.get("end", start))
+        duration = max(0.0, end - start)
+        fingerprint = (seg.get("avg_logprob"), seg.get("no_speech_prob"))
+
+        if _looks_like_subtitle_boilerplate(text):
+            dropped.append({"start": start, "text": text, "reason": "字幕套话幻觉"})
+            echo_fingerprint = None
+            continue
+
+        # Prompt echo: cut the echo out of the sentence; drop only if nothing real is left.
+        remaining, had_echo = _strip_prompt_fragments(text)
+        if had_echo and len(_compact(remaining)) <= 4:
+            dropped.append({"start": start, "text": text, "reason": "提示词回声幻觉"})
+            echo_fingerprint = fingerprint
+            continue
+        if had_echo:
+            seg = {**seg, "text": remaining}
+            text = remaining
+        elif _looks_like_prompt_echo(text, prompt):
+            dropped.append({"start": start, "text": text, "reason": "提示词回声幻觉"})
+            echo_fingerprint = fingerprint
+            continue
+
+        # Right after an echo, the same decode batch often outputs a few more junk fragments that
+        # share exactly the same probabilities. Only those (short + identical fingerprint) follow it.
+        if (
+            echo_fingerprint is not None
+            and fingerprint == echo_fingerprint
+            and duration <= _ECHO_RESIDUE_MAX_DURATION_SEC
+        ):
+            dropped.append({"start": start, "text": text, "reason": "回声批残留"})
+            continue
+        echo_fingerprint = None
+
+        # Very end of the lecture: poor confidence + high silence probability means music/noise, not
+        # a lecture. Measured on real data: this only fires on the trailing garbage segment.
+        if (
+            start >= tail_from
+            and duration >= _TAIL_MIN_DURATION_SEC
+            and (seg.get("avg_logprob") is not None and float(seg["avg_logprob"]) < _TAIL_MAX_LOGPROB)
+            and (seg.get("no_speech_prob") is not None and float(seg["no_speech_prob"]) > _TAIL_MIN_NO_SPEECH)
+        ):
+            dropped.append({"start": start, "text": text, "reason": "片尾低置信长段"})
+            continue
+
+        kept.append(seg)
+
+    return kept, dropped
 
 
 def _add_dll_dir(folder: Path) -> None:
@@ -116,7 +271,10 @@ def transcribe_with_faster_whisper(
                 emit=emit,
             )
             if cloud_segs:
-                return dedup_and_merge_segments(cloud_segs)
+                cloud_clean, _cloud_dropped = sanitize_transcribed_segments(
+                    dedup_and_merge_segments(cloud_segs)
+                )
+                return cloud_clean
         except Exception as exc:
             emit("asr", 81.0, f"云端 ASR 调用失败 ({exc})，已自动降级至本地 Faster-Whisper...")
 
@@ -247,13 +405,19 @@ def transcribe_with_faster_whisper(
         results: list[dict[str, Any]] = []
         last_emit_t = time.monotonic()
         for seg in segments_iter:
-            results.append(
-                {
-                    "start": round(float(seg.start), 2),
-                    "end": round(float(seg.end), 2),
-                    "text": seg.text.strip(),
-                }
-            )
+            entry: dict[str, Any] = {
+                "start": round(float(seg.start), 2),
+                "end": round(float(seg.end), 2),
+                "text": seg.text.strip(),
+            }
+            # Confidence signals travel with the segment so later stages can reject hallucinations.
+            logprob = getattr(seg, "avg_logprob", None)
+            no_speech = getattr(seg, "no_speech_prob", None)
+            if logprob is not None:
+                entry["avg_logprob"] = round(float(logprob), 4)
+            if no_speech is not None:
+                entry["no_speech_prob"] = round(float(no_speech), 4)
+            results.append(entry)
             now_t = time.monotonic()
             if now_t - last_emit_t >= 1.5:
                 last_emit_t = now_t
@@ -263,7 +427,20 @@ def transcribe_with_faster_whisper(
                     _emit_asr(pct, f"语音转写中 ({int(seg.end)}s / {int(total_audio_sec)}s) · 已识别 {len(results)} 段")
                 else:
                     _emit_asr(85.0, f"语音转写中 · 已识别 {len(results)} 段")
-        return dedup_and_merge_segments(results)
+        merged = dedup_and_merge_segments(results)
+        kept, dropped = sanitize_transcribed_segments(
+            merged, total_duration=total_audio_sec, prompt=prompt
+        )
+        if dropped:
+            # 留个可查的账本：删了哪些、为什么删，用户和我都能复核（绝不静默丢内容）。
+            try:
+                (session_paths.transcript / "asr_dropped.json").write_text(
+                    json.dumps(dropped, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
+            except OSError:
+                pass
+            _emit_asr(90.5, f"已剔除 {len(dropped)} 段疑似片尾幻觉（如点赞/订阅套话、静音回声）")
+        return kept
 
     vad_ready = _silero_vad_available()
     if not vad_ready:

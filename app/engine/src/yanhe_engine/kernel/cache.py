@@ -7,6 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from yanhe_engine.kernel.jsonio import load_json_or
+
 
 def compute_params_hash(params: dict[str, Any]) -> str:
     payload = json.dumps(params, sort_keys=True, ensure_ascii=False)
@@ -21,9 +23,9 @@ class StageCache:
         self.index_file = cache_dir / "stage_cache.json"
 
     def _load_index(self) -> dict[str, Any]:
-        if not self.index_file.exists():
-            return {}
-        return json.loads(self.index_file.read_text(encoding="utf-8"))
+        """Read the stage index; a broken cache is disposable, so it degrades to `{}`."""
+        data = load_json_or(self.index_file, {})
+        return data if isinstance(data, dict) else {}
 
     def _save_index(self, data: dict[str, Any]) -> None:
         self.cache_dir.mkdir(parents=True, exist_ok=True)

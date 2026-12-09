@@ -1,6 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
 import katex from "katex";
 import "katex/dist/katex.min.css";
+import {
+  SLIDE_ANCHOR_SRC,
+  normalizeNoteAnchors,
+  parseSlideAnchor,
+} from "../lib/noteAnchors";
 
 let mermaidInitialized = false;
 
@@ -411,12 +416,8 @@ function renderKatexSafe(tex: string, displayMode = false): string {
 }
 
 function renderInlineMathAndText(text: string): string {
-  // Strip backticks around anchors and collapse duplicate time/slide stamps within the same line
-  const normalized = text
-    .replace(/`(\[\d{1,2}:\d{2}\])`/g, "$1")
-    .replace(/`(\[PPT[_\s]?\d+\])`/gi, "$1")
-    .replace(/(\[\d{1,2}:\d{2}\])(?:\s*\[\d{1,2}:\d{2}\])+/g, "$1")
-    .replace(/(\[PPT[_\s]?\d+\])(?:\s*\[PPT[_\s]?\d+\])+/gi, "$1");
+  // 去掉锚点外的反引号、合并同一行里重复贴的时间戳/页戳（长课 3 位分钟、多页范围都要认）。
+  const normalized = normalizeNoteAnchors(text);
 
   // Protect code spans & math expressions BEFORE HTML escaping so <, >, &, * inside LaTeX remain intact.
   const protectedTokens: string[] = [];
@@ -437,14 +438,21 @@ function renderInlineMathAndText(text: string): string {
   const html = escapeHtml(masked)
     .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
     .replace(
-      /\[(\d{1,2}):(\d{2})\]/g,
+      new RegExp("\\[(\\d{1,3}):(\\d{2})\\]", "g"),
       (_m, mm, ss) =>
         `<button type="button" title="定位视频 ${mm}:${ss}" data-seek-sec="${Number(mm) * 60 + Number(ss)}" class="ml-1 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">@${mm}:${ss}</button>`
     )
     .replace(
-      /\[PPT[_\s]?(\d+)\]/gi,
-      (_m, num) =>
-        `<button type="button" title="定位 PPT 第 ${num} 页" data-seek-slide="${Number(num)}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${num}</button>`
+      new RegExp(SLIDE_ANCHOR_SRC, "gi"),
+      (whole) => {
+        const { head, tail, isRange } = parseSlideAnchor(whole);
+        if (!head) return whole;
+        const label = isRange ? `#P${head}–${tail}` : `#P${head}`;
+        const title = isRange
+          ? `定位 PPT 第 ${head}–${tail} 页（跳到第 ${head} 页）`
+          : `定位 PPT 第 ${head} 页`;
+        return `<button type="button" title="${title}" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">${label}</button>`;
+      }
     );
 
   return html.replace(/\u0000YHT_(\d+)\u0000/g, (_m, idx) => protectedTokens[Number(idx)] ?? "");

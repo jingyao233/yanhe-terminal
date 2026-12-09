@@ -71,7 +71,13 @@ def update_storage_root(body: dict[str, str]) -> dict[str, Any]:
 
 @router.get("/api/config")
 def get_config() -> dict[str, Any]:
-    return ctx.config_mgr.load_global().model_dump()
+    cfg = ctx.config_mgr.load_global()
+    payload = cfg.model_dump()
+    # One-shot Chinese notice when a corrupted/BOM config file was auto-recovered.
+    notice = ctx.config_mgr.pop_recovery_notice()
+    if notice:
+        payload["_warning"] = notice
+    return payload
 
 
 @router.put("/api/config")

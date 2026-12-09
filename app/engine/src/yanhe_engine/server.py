@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
+from yanhe_engine.kernel.jsonio import JsonReadError
 from yanhe_engine.kernel.progress import register_ws_client, unregister_ws_client
 from yanhe_engine.kernel.runtime import ctx
 from yanhe_engine.routers.courses import router as courses_router
@@ -33,6 +35,12 @@ app.include_router(system_router)
 app.include_router(courses_router)
 app.include_router(pipeline_router)
 app.include_router(schedule_router)
+
+
+@app.exception_handler(JsonReadError)
+async def _json_read_error_handler(_request: Request, exc: JsonReadError) -> JSONResponse:
+    """Surface unreadable JSON files as a readable Chinese message instead of a bare 500."""
+    return JSONResponse(status_code=500, content={"detail": exc.message})
 
 
 @app.websocket("/ws/progress")

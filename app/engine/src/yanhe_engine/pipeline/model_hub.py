@@ -35,6 +35,127 @@ _PRESET_PROMPTS = {
 # which used to make every proofreading batch silently fall back to the raw ASR text.
 _THINKING_MODES = ("reasoning_effort_none", "thinking_disabled", "default")
 
+_ANCHOR_TIME_RE = re.compile(r"\[(\d{1,3}):(\d{2})\]")
+
+#: 模型偶尔会在章节正文里再写一级标题或“以下是本时间段…”这类元话术，破坏笔记结构。
+_NOTE_META_RE = re.compile(
+    r"以下是本时间段[^\n]{0,80}"
+    r"|以下是第\s*\d+\s*段[^\n]{0,80}"
+    r"|以下按时间顺序[^\n]{0,80}"
+    r"|^[ \t]*第\s*\d+\s*/\s*\d+\s*段[^\n]{0,40}$",
+    re.MULTILINE,
+)
+
+
+def anchors_monotonic(text: str) -> bool:
+    """True when the ``[MM:SS]`` anchors in a note chunk never go backwards."""
+    seconds = _anchor_seconds(text)
+    return all(seconds[i] <= seconds[i + 1] for i in range(len(seconds) - 1))
+
+
+def _anchor_seconds(text: str) -> list[int]:
+    """All ``[MM:SS]`` anchors of a note text, in document order, as seconds."""
+    return [int(m.group(1)) * 60 + int(m.group(2)) for m in _ANCHOR_TIME_RE.finditer(text or "")]
+
+
+def clean_note_markdown(text: str) -> str:
+    """Remove model-added level-1 headings and meta preambles so the note keeps one clean outline."""
+    lines = [ln for ln in (text or "").splitlines() if not ln.lstrip().startswith("# ")]
+    return _NOTE_META_RE.sub("", "\n".join(lines)).strip()
+
+
+# ---------------------------------------------------------------------------
+# 退回原文时的“防垃圾”处理：表格页的认字碎片绝不原样贴进笔记正文
+# ---------------------------------------------------------------------------
+_TABLE_NOISE_LINE_RE = re.compile(r"^[\s\d.,+\-\u00b1$/()（）%℃°A-Za-z]{1,14}$")
+_TABLE_NOTICE = "（本页为表格/图示，自动识别不可靠，请看原图）"
+
+
+def _is_table_noise_line(line: str) -> bool:
+    stripped = line.strip()
+    return bool(stripped) and bool(_TABLE_NOISE_LINE_RE.fullmatch(stripped))
+
+
+def _scrub_ocr_block(block: str, *, min_lines: int = 8, noise_ratio: float = 0.6) -> str:
+    """Replace an OCR body made of numeric table crumbs with a one-line human-readable notice."""
+    if "课件内容：" not in block:
+        return block
+    head, _, rest = block.partition("课件内容：")
+    if "讲解实录：" in rest:
+        ocr_part, _, speech = rest.partition("讲解实录：")
+        speech = "讲解实录：" + speech
+    else:
+        ocr_part, speech = rest, ""
+    lines = [ln for ln in ocr_part.splitlines() if ln.strip()]
+    if len(lines) < min_lines:
+        return block
+    noise = sum(1 for ln in lines if _is_table_noise_line(ln))
+    if noise / len(lines) < noise_ratio:
+        return block
+    return f"{head}课件内容：{_TABLE_NOTICE}" + (f"\n{speech}" if speech else "")
+
+
+def sanitize_fallback_chunk(text: str) -> str:
+    """Clean a raw chunk that stands in for an unusable model summary (no truncation allowed)."""
+    if not text:
+        return text
+    blocks = [(_scrub_ocr_block(b) if b.startswith("[PPT_") else b) for b in text.split("\n\n")]
+    return "\n\n".join(blocks).strip()
+
+
+def reorder_chapters_monotonic(chapters: list[str]) -> tuple[list[str], int]:
+    """Sort chapters by their first anchor and keep later ones behind earlier ones.
+
+    The model is asked to keep the timeline increasing, but a 150-minute lecture can still come
+    back with chapter 2 starting at ``[19:50]`` while chapter 1 ends at ``[62:07]``.  This final
+    pass reorders whole chapters (never rewrites their text) so the assembled note is readable
+    from start to finish.  Returns ``(ordered_chapters, moved_chapter_count)``.
+    """
+    if len(chapters) <= 1:
+        return list(chapters), 0
+    entries = []
+    for idx, text in enumerate(chapters):
+        anchors = _anchor_seconds(text)
+        entries.append(
+            {
+                "idx": idx,
+                "text": text,
+                "first": anchors[0] if anchors else None,
+                "last": anchors[-1] if anchors else None,
+            }
+        )
+    pending = sorted(
+        entries,
+        key=lambda e: (e["first"] is None, e["first"] if e["first"] is not None else 0, e["idx"]),
+    )
+    ordered: list[dict[str, Any]] = []
+    prev_end: int | None = None
+    while pending:
+        pick = 0
+        if prev_end is not None:
+            for pos, entry in enumerate(pending):
+                if entry["first"] is None or entry["first"] >= prev_end:
+                    pick = pos
+                    break
+        entry = pending.pop(pick)
+        ordered.append(entry)
+        anchor_end = entry["last"] if entry["last"] is not None else entry["first"]
+        if anchor_end is not None:
+            prev_end = anchor_end if prev_end is None else max(prev_end, anchor_end)
+    moved = sum(1 for pos, entry in enumerate(ordered) if entry["idx"] != pos)
+    return [entry["text"] for entry in ordered], moved
+
+# Consecutive transcript spans that no slide window covers (page switches, Q&A, trailing summary)
+# are kept together only while they are close in time; a longer silence starts a new block so the
+# real timestamp of each block stays honest.
+_AUDIO_ONLY_GROUP_GAP_SEC = 180.0
+
+#: 模型把时间戳写乱时，第二次请求的追加提醒（比“退回逐字稿”便宜得多）。
+_ORDER_RETRY_HINT = (
+    "\n\n【重要】上一版的时间戳顺序乱了。请严格按 `[MM:SS]` 从小到大重写一遍，"
+    "不许把后面的时间点写到前面，也不要重复贴同一时间戳。"
+)
+
 # Course-name driven terminology hints: the session folder already tells us the discipline,
 # so inject standard terms for that discipline to anchor homophone correction.
 _COURSE_TERM_HINTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
@@ -593,92 +714,115 @@ class UnifiedModelHub:
         cleaned_segments: list[dict[str, Any]],
         max_chars_per_chunk: int = 5000,
     ) -> list[str]:
-        """Pack all slides and ALL transcript segments (including audio-only spans) into lossless chunks."""
-        blocks: list[str] = []
-        used_seg_indices: set[int] = set()
+        """Pack the lecture along ONE timeline: the transcript is the spine, PPT pages are labels.
 
-        for slide_idx, sl in enumerate(slides, start=1):
-            segs = sl.get("segments", [])
-            start_s = float(segs[0]["start_sec"]) if segs else 0.0
-            ts_tag = f"[{self._fmt_mmss(start_s)}]"
-            ppt_tag = f"[PPT_{slide_idx}]"
-            ocr = str(sl.get("ocr_text", "")).strip()
-
-            matched_lines: list[str] = []
-            for seg_i, sp in enumerate(cleaned_segments):
-                sp_t = float(sp.get("start", sp.get("start_sec", 0.0)))
-                if any(float(w["start_sec"]) - 2.0 <= sp_t <= float(w["end_sec"]) + 2.0 for w in segs):
-                    used_seg_indices.add(seg_i)
-                    txt = str(sp.get("text", "")).strip()
-                    if txt:
-                        matched_lines.append(f"[{self._fmt_mmss(sp_t)}] {txt}")
-
-            if not ocr and not matched_lines:
-                continue
-
-            header = f"{ppt_tag} {ts_tag}\n课件内容：{ocr}" if ocr else f"{ppt_tag} {ts_tag}"
-            if not matched_lines:
-                blocks.append(header)
-                continue
-
-            # Split long single-slide speech into sub-blocks instead of truncating [:650]
-            cur_lines: list[str] = []
-            cur_len = len(header) + 20
-            part_no = 1
-            for ln in matched_lines:
-                if cur_lines and cur_len + len(ln) + 1 > max_chars_per_chunk:
-                    suffix = "" if part_no == 1 else f"（续{part_no}）"
-                    blocks.append(f"{header}{suffix}\n讲解实录：\n" + "\n".join(cur_lines))
-                    part_no += 1
-                    cur_lines = [ln]
-                    cur_len = len(header) + len(ln) + 20
-                else:
-                    cur_lines.append(ln)
-                    cur_len += len(ln) + 1
-            if cur_lines:
-                suffix = "" if part_no == 1 else f"（续{part_no}）"
-                blocks.append(f"{header}{suffix}\n讲解实录：\n" + "\n".join(cur_lines))
-
-        # Collect any speech segments not covered by any slide window (e.g. audio-only or trailing summary)
-        uncovered: list[tuple[float, str]] = []
-        for seg_i, sp in enumerate(cleaned_segments):
-            if seg_i in used_seg_indices:
-                continue
-            sp_t = float(sp.get("start", sp.get("start_sec", 0.0)))
-            txt = str(sp.get("text", "")).strip()
-            if txt:
-                uncovered.append((sp_t, f"[{self._fmt_mmss(sp_t)}] {txt}"))
-
-        if uncovered:
-            cur_lines = []
-            cur_len = 0
-            group_start = uncovered[0][0]
-            for sp_t, ln in uncovered:
-                if cur_lines and cur_len + len(ln) + 1 > max_chars_per_chunk:
-                    blocks.append(f"[纯语音讲解] [{self._fmt_mmss(group_start)}]\n讲解实录：\n" + "\n".join(cur_lines))
-                    cur_lines = [ln]
-                    cur_len = len(ln)
-                    group_start = sp_t
-                else:
-                    cur_lines.append(ln)
-                    cur_len += len(ln) + 1
-            if cur_lines:
-                blocks.append(f"[纯语音讲解] [{self._fmt_mmss(group_start)}]\n讲解实录：\n" + "\n".join(cur_lines))
-
-        if not blocks:
+        Each spoken segment belongs to the page that started most recently before it, so a teacher
+        flipping back to an old slide simply opens a new run on that page instead of dragging later
+        speech up to the page's first appearance.  A block is cut when the page label changes, when
+        the speaker pauses longer than ``_AUDIO_ONLY_GROUP_GAP_SEC``, or when the block reaches
+        ``max_chars_per_chunk``.  Blocks are therefore strictly chronological by construction and
+        every sentence appears exactly once.
+        """
+        if not cleaned_segments:
             return []
 
+        # 1) 每句归属“那一刻屏幕上是哪一页”：覆盖它的窗口里取开始时间最晚的那个。
+        #    老师翻回旧页时新窗口开始得更晚，自然被选中——不需要单独判断“这是不是回看”。
+        owners: list[int | None] = [None] * len(cleaned_segments)
+        owner_start: list[float] = [float("-inf")] * len(cleaned_segments)
+        for slide_idx, slide in enumerate(slides):
+            for win in slide.get("segments") or []:
+                win_start = float(win.get("start_sec", 0.0))
+                lo, hi = win_start - 2.0, float(win.get("end_sec", 0.0)) + 2.0
+                for seg_idx, seg in enumerate(cleaned_segments):
+                    seg_t = float(seg.get("start", seg.get("start_sec", 0.0)))
+                    if lo <= seg_t <= hi and win_start > owner_start[seg_idx] + 1e-6:
+                        owners[seg_idx] = slide_idx
+                        owner_start[seg_idx] = win_start
+
+        # 2) 沿时间轴走一遍：页变了 / 讲话中断 / 字数到顶，就切块。
+        blocks: list[dict[str, Any]] = []
+        current: dict[str, Any] | None = None
+        prev_t: float | None = None
+        for seg_idx, seg in enumerate(cleaned_segments):
+            text = str(seg.get("text", "")).strip()
+            if not text:
+                continue
+            seg_t = float(seg.get("start", seg.get("start_sec", 0.0)))
+            owner = owners[seg_idx]
+            key: tuple[str, int | None] = ("slide", owner) if owner is not None else ("audio", None)
+            gap_split = prev_t is not None and (seg_t - prev_t) > _AUDIO_ONLY_GROUP_GAP_SEC
+            size_split = current is not None and current["chars"] + len(text) + 2 > max_chars_per_chunk
+            if current is None or current["key"] != key or gap_split or size_split:
+                current = {"key": key, "start": seg_t, "items": [(seg_t, text)], "chars": len(text)}
+                blocks.append(current)
+            else:
+                current["items"].append((seg_t, text))
+                current["chars"] += len(text) + 2
+            prev_t = seg_t
+
+        # 3) 全程没人讲话的课件页也留个位置（只放课件文字），但不能插进别的段落中间。
+        spoken_pages = {b["key"][1] for b in blocks if b["key"][0] == "slide"}
+        for slide_idx, slide in enumerate(slides):
+            if slide_idx in spoken_pages:
+                continue
+            ocr = str(slide.get("ocr_text", "")).strip()
+            windows = slide.get("segments") or []
+            if not ocr or not windows:
+                continue
+            blocks.append(
+                {
+                    "key": ("slide", slide_idx),
+                    "start": float(windows[0].get("start_sec", 0.0)),
+                    "items": [],
+                    "chars": 0,
+                }
+            )
+        blocks.sort(key=lambda b: b["start"])
+
+        ordered_blocks: list[dict[str, Any]] = []
+        prev_end = float("-inf")
+        for block in blocks:
+            block_start = float(block["start"])
+            if not block["items"] and block_start < prev_end:
+                continue
+            ordered_blocks.append(block)
+            prev_end = max(prev_end, max((t for t, _ in block["items"]), default=block_start))
+
+        # 4) 排版：块头时间 = 这一块自己第一句话的真实时刻。
+        page_seen: dict[int, int] = {}
+        page_part: dict[int, int] = {}
+        prev_key: tuple[str, int | None] | None = None
         chunks: list[str] = []
         cur_chunk: list[str] = []
         cur_chars = 0
-        for blk in blocks:
-            if cur_chunk and cur_chars + len(blk) + 2 > max_chars_per_chunk:
-                chunks.append("\n\n".join(cur_chunk))
-                cur_chunk = [blk]
-                cur_chars = len(blk)
+        for block in ordered_blocks:
+            kind, slide_idx = block["key"]
+            own_ts = self._fmt_mmss(block["start"])
+            if kind == "slide" and slide_idx is not None:
+                ocr = str(slides[slide_idx].get("ocr_text", "")).strip()
+                page_seen[slide_idx] = page_seen.get(slide_idx, 0) + 1
+                if block["key"] == prev_key:
+                    page_part[slide_idx] = page_part.get(slide_idx, 1) + 1
+                else:
+                    page_part[slide_idx] = 1
+                suffix = "" if page_part[slide_idx] == 1 else f"（续{page_part[slide_idx]}）"
+                revisit = "（回看）" if page_seen[slide_idx] > 1 and page_part[slide_idx] == 1 else ""
+                head = f"[PPT_{slide_idx + 1}] [{own_ts}]{revisit}{suffix}"
+                if ocr:
+                    head += f"\n课件内容：{ocr}"
             else:
-                cur_chunk.append(blk)
-                cur_chars += len(blk) + 2
+                head = f"[纯语音讲解] [{own_ts}]"
+            body = "\n".join(f"[{self._fmt_mmss(t)}] {x}" for t, x in block["items"])
+            block_text = f"{head}\n讲解实录：\n{body}" if body else head
+            if cur_chunk and cur_chars + len(block_text) + 2 > max_chars_per_chunk:
+                chunks.append("\n\n".join(cur_chunk))
+                cur_chunk = [block_text]
+                cur_chars = len(block_text)
+            else:
+                cur_chunk.append(block_text)
+                cur_chars += len(block_text) + 2
+            prev_key = block["key"]
         if cur_chunk:
             chunks.append("\n\n".join(cur_chunk))
         return chunks
@@ -741,6 +885,8 @@ class UnifiedModelHub:
             "- **同时间段交叉印证与联想**：将同一时间段 PPT 上的关键术语/公式与老师口述的直觉解释、案例或略讲点串联起来，顺带修正口述中可能残留的近音误识；\n"
             "- 核心概念用 `**加粗**`，推导步骤用 `1. 2. 3.`，易混概念用 Markdown 表格，考点提醒用 `> [!IMPORTANT]`，公式用标准 LaTeX；\n"
             "- 逻辑复杂的概念或过程可配 1 个简明 ```mermaid 流程图，**不得遗漏任何知识点或末尾总结**；\n"
+            "- **严格按时间先后顺序组织**：本段内容一律按 `[MM:SS]` 由小到大排列，严禁把靠后的时间点提到前面；\n"
+            "- 段首标注 `（回看）` 的，表示老师翻回旧页重讲：照常整理，但在该小节标题后也加 `（回看）`，方便区分同一页讲了两次；\n"
             "- 只在每个**知识点段落或小节末尾**附上 1 组真实锚点（不要每条列表都重复贴戳），固定格式 `[MM:SS] [PPT_X]`，严禁编造时间戳。"
         )
         total_chunks = len(chunks)
@@ -761,6 +907,7 @@ class UnifiedModelHub:
                     pass
 
         partials_map: dict[int, str] = {}
+        fallback_chunks: list[int] = []
 
         def _extract_chunk(idx: int) -> None:
             part_user = (
@@ -768,11 +915,32 @@ class UnifiedModelHub:
                 f"核心术语：{' / '.join(hotwords[:12])}\n\n"
                 + chunks[idx]
             )
+            candidate = ""
             try:
                 part_md = self._chat(map_system, part_user, max_tokens=2800, retries=2)
-                partials_map[idx] = part_md.strip() if part_md and part_md.strip() else chunks[idx][:4500]
+                candidate = clean_note_markdown(part_md or "")
             except Exception:
-                partials_map[idx] = chunks[idx][:4500]
+                candidate = ""
+            if not candidate or not anchors_monotonic(candidate):
+                # 退回原文的代价很大（这一段会变成逐字稿），所以先按“时间严格递增”再要一次。
+                try:
+                    retry_md = self._chat(
+                        map_system,
+                        part_user + _ORDER_RETRY_HINT,
+                        max_tokens=2800,
+                        retries=1,
+                    )
+                    retry_candidate = clean_note_markdown(retry_md or "")
+                    if retry_candidate and anchors_monotonic(retry_candidate):
+                        candidate = retry_candidate
+                except Exception:
+                    pass
+            # 模型改写锚点可能乱序；本段原文（chunks[idx]）本身已沿时间轴排好，作为兜底更可靠。
+            # 兜底只做“去垃圾”，绝不截断：截断会把段落拦腰砍断（曾把 0.025mm 砍成 0.0）。
+            if not candidate or not anchors_monotonic(candidate):
+                candidate = sanitize_fallback_chunk(chunks[idx])
+                fallback_chunks.append(idx)
+            partials_map[idx] = candidate
             _tick(f"AI 笔记分段提炼 ({idx + 1}/{total_chunks})...")
 
         map_workers = min(3, total_chunks)
@@ -792,9 +960,14 @@ class UnifiedModelHub:
             "- 重点分级：核心结论用 `**加粗**`，推导步骤用 `1. 2. 3.`，易混概念整理成 Markdown 对比表格，重要考点用 `> [!IMPORTANT]`，公式用标准 LaTeX；\n"
             "- 若本节有清晰流程、结构对比或符合数理模型（`fourier`/`damped`/`normal`、`surface`/`vectors`/`orbit`/`gear`），可精准配 1 个 ```mermaid / ```echarts / ```interactive / ```3d 可视化块（切忌滥用）；\n"
             "- 完整保留本段全部知识点、推导过程，只在每个**知识点小节或完整段落最末尾**附带 1 组真实锚点（固定格式 `[MM:SS] [PPT_X]`，不要每行重复贴戳、不要加反引号），严禁删减后半段或捏造时间戳；\n"
+            "- **时间轴严格递增**：各小节必须按 `[MM:SS]` 从小到大排列，靠后的时间点绝不能出现在前面；同一时间戳不要重复贴，也不要把前面时间段的语音补到本章末尾；\n"
+            "- **不许重复**：同一个知识点（如“压力角”“机构拆分”）在本章只保留一处，内容合并进同一小节，不要换个标题再写一遍；\n"
+            "- 原文里带 `（回看）` 标记的小节，整理后继续保留该标记；\n"
+            "- **编号全篇连续**：小节编号按整篇顺序一路往下（不要每章都从“一、”重新开始）；\n"
             "- 不要输出 `#` 一级总标题（总标题由外层统一生成）。"
         )
         chapters_map: dict[int, str] = {}
+        fallback_chapters: list[int] = []
 
         def _refine_chapter(g_idx: int, idxs: list[int]) -> None:
             combined = "\n\n---\n\n".join(partials[i] for i in idxs)
@@ -804,11 +977,31 @@ class UnifiedModelHub:
                 "请整理本章节的完整结构化笔记（保留全部知识点与真实 `[MM:SS]`/`[PPT_X]` 锚点）：\n\n"
                 + combined
             )
+            candidate = ""
             try:
                 ch_md = self._chat(chapter_system, ch_user, max_tokens=4096, retries=2)
-                chapters_map[g_idx] = ch_md.strip() if ch_md and ch_md.strip() else combined
+                candidate = clean_note_markdown(ch_md or "")
             except Exception:
-                chapters_map[g_idx] = combined
+                candidate = ""
+            if not candidate or not anchors_monotonic(candidate):
+                try:
+                    retry_md = self._chat(
+                        chapter_system,
+                        ch_user + _ORDER_RETRY_HINT,
+                        max_tokens=4096,
+                        retries=1,
+                    )
+                    retry_candidate = clean_note_markdown(retry_md or "")
+                    if retry_candidate and anchors_monotonic(retry_candidate):
+                        candidate = retry_candidate
+                except Exception:
+                    pass
+            # 保底：模型有时会把后段内容提前，导致时间戳倒退。检测到就退回“分段提炼原文”，
+            # 它本来是沿时间轴拼的；退回前先清掉表格页的认字碎片，并且绝不截断。
+            if not candidate or not anchors_monotonic(candidate):
+                candidate = sanitize_fallback_chunk(combined)
+                fallback_chapters.append(g_idx)
+            chapters_map[g_idx] = candidate
             _tick(f"AI 笔记章节精修 ({g_idx + 1}/{len(chapter_groups)})...")
 
         ch_workers = min(3, len(chapter_groups))
@@ -841,7 +1034,14 @@ class UnifiedModelHub:
                 overview_md = ov.strip()
         except Exception:
             pass
-        _tick("AI 笔记总览生成完成")
+        # 最后一道保险：整篇按首句时间重排章节（只动顺序，不改文字），保证从头读到尾不倒流。
+        refined_chapters, moved_chapters = reorder_chapters_monotonic(refined_chapters)
+        _tick(
+            "AI 笔记总览生成完成"
+            + (f"（{len(fallback_chunks)} 段、{len(fallback_chapters)} 章为保证时间顺序回退原文）"
+               if (fallback_chunks or fallback_chapters) else "")
+            + (f"（{moved_chapters} 章顺序已校正）" if moved_chapters else "")
+        )
 
         final_md = overview_md.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(refined_chapters)
         return self._close_unclosed_fences(final_md)

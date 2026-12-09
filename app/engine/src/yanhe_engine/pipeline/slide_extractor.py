@@ -32,6 +32,16 @@ from yanhe_engine.pipeline.video_frames import open_video_frame_stream
 _MAX_OCR_WORKERS = 3
 _MAX_IN_FLIGHT_FRAMES = 6
 
+# 分步动画（表格、图注逐条点出来）在 64x36 缩略图 + 8x8 指纹上几乎看不出变化——实测同一页
+# 多出一整张细线表格，两个旧指标只有 1.55~3.34 和 2~3，都低于原门槛（3.5 / 4），于是引擎
+# 认为“画面没变”，第一张只认到半页字的截图就被永久留下了。这里同页在屏期间再挂一把细尺子。
+_PAGE_DRIFT_SIZE = (640, 360)
+_PAGE_DRIFT_THRESHOLD = 2.0
+_PAGE_DRIFT_STABLE_FRAMES = 2
+_MAX_REFRESH_PER_SLIDE = 3
+_MAX_REFRESH_PER_SESSION = 40
+_MIN_REFRESH_INTERVAL_SEC = 2.0
+
 
 class OcrEngineWrapper:
     """Lazy-loaded RapidOCR wrapper supporting CUDA / DirectML / CPU."""
@@ -329,6 +339,12 @@ def extract_slides_stage(
     last_submitted_dhash: int | None = None
     last_valid_slide: CanonicalSlide | None = None
     pending_change_sec: float | None = None
+    # 同一页在屏期间“补拍”用的状态：基准画面、本页已补拍次数、本课已补拍总次数。
+    page_settled_fine: np.ndarray | None = None
+    slide_refresh_count = 0
+    session_refresh_count = 0
+    last_refresh_sec = 0.0
+    drift_hits = 0
 
     dedup = GlobalSlideDeduplicator(
         phash_threshold=cfg.slides.phash_threshold,
@@ -422,13 +438,31 @@ def extract_slides_stage(
 
     def _drain_oldest() -> None:
         nonlocal non_ppt_filtered, revisit_merged, last_valid_slide, last_drained_sec
-        obs_start, obs_end, clean_frame, fut = pending_futures.popleft()
+        entry = pending_futures.popleft()
+        obs_start, obs_end, clean_frame, fut = entry[0], entry[1], entry[2], entry[3]
+        refresh_target: CanonicalSlide | None = entry[4] if len(entry) > 4 else None
         ocr_text = fut.result()
         eval_res = evaluate_frame_is_ppt(
             clean_frame,
             ocr_text,
             enable_filter=cfg.slides.non_ppt_filter_enabled,
         )
+        if refresh_target is not None:
+            # 这一帧是“同一页动画播完后的补拍”：只在明显更完整时替换文字与截图。
+            if eval_res.is_ppt and dedup.refresh_slide_text(
+                refresh_target, ocr_text=ocr_text, phash_str=eval_res.phash
+            ):
+                ok, buf = cv2.imencode(".png", clean_frame)
+                if ok:
+                    try:
+                        refresh_target.image_path.write_bytes(buf.tobytes())
+                    except Exception:
+                        pass
+            # 补拍的这一帧同样属于这一页在屏时间，别把窗口截断在补拍时刻。
+            if refresh_target.segments:
+                refresh_target.segments[-1].end_sec = max(refresh_target.segments[-1].end_sec, obs_end)
+            last_drained_sec = max(last_drained_sec, obs_end)
+            return
         if not eval_res.is_ppt:
             non_ppt_filtered += 1
             if eval_res.reason == "video_playback_frame":
@@ -467,7 +501,9 @@ def extract_slides_stage(
         for cur_sec, frame in frame_iter:
             total_sampled += 1
 
-            gray_small = cv2.resize(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY), (64, 36))
+            gray_full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            gray_small = cv2.resize(gray_full, (64, 36))
+            cur_fine = cv2.resize(gray_full, _PAGE_DRIFT_SIZE)
             dh_img = cv2.resize(gray_small, (9, 8))
             bits = (dh_img[:, 1:] > dh_img[:, :-1]).flatten()
             cur_dhash = int(np.packbits(bits).view(np.uint64)[0])
@@ -512,6 +548,51 @@ def extract_slides_stage(
                         reg_diff = cv2.mean(cv2.absdiff(gray_small, last_submitted_thumb))[0]
                         reg_dhash_dist = (cur_dhash ^ last_submitted_dhash).bit_count()
                         if reg_diff < 3.5 or reg_dhash_dist <= 4:
+                            # 跟上次提交的画面基本一致 —— 那才有资格是“同一页动画又多了内容”。
+                            # 先判换页再判补拍，否则真换页会被误判成同页补拍（整页内容被覆盖）。
+                            if (
+                                page_settled_fine is not None
+                                and page_settled_fine.shape == cur_fine.shape
+                                and slide_refresh_count < _MAX_REFRESH_PER_SLIDE
+                                and session_refresh_count < _MAX_REFRESH_PER_SESSION
+                                and cur_sec - last_refresh_sec >= _MIN_REFRESH_INTERVAL_SEC
+                            ):
+                                drift = float(cv2.mean(cv2.absdiff(cur_fine, page_settled_fine))[0])
+                                drift_hits = drift_hits + 1 if drift >= _PAGE_DRIFT_THRESHOLD else 0
+                                if drift_hits >= _PAGE_DRIFT_STABLE_FRAMES:
+                                    # 连续两秒都“稳定地多了内容”才算数，同时排空队列，
+                                    # 保证 last_valid_slide 就是当前这一页（否则它还停在几页之前）。
+                                    while pending_futures:
+                                        _drain_oldest()
+                                    refresh_frame = crop_black_borders(frame)
+                                    if last_valid_slide is not None and not (
+                                        cfg.slides.non_ppt_filter_enabled
+                                        and is_visually_non_ppt(refresh_frame)[0]
+                                    ):
+                                        fut_refresh: Future[str] = ocr_pool.submit(
+                                            _run_ocr_task, refresh_frame, cfg.hardware.prefer_gpu
+                                        )
+                                        pending_futures.append(
+                                            [
+                                                cur_sec,
+                                                cur_sec + sample_interval,
+                                                refresh_frame,
+                                                fut_refresh,
+                                                last_valid_slide,
+                                            ]
+                                        )
+                                        slide_refresh_count += 1
+                                        session_refresh_count += 1
+                                        last_refresh_sec = cur_sec
+                                        page_settled_fine = cur_fine
+                                        drift_hits = 0
+                                        last_submitted_thumb = gray_small
+                                        last_submitted_dhash = cur_dhash
+                                        while len(pending_futures) >= max_in_flight:
+                                            _drain_oldest()
+                                        continue
+                            else:
+                                drift_hits = 0
                             if pending_futures:
                                 pending_futures[-1][1] = cur_sec + sample_interval
                             elif last_valid_slide is not None and last_valid_slide.segments:
@@ -556,6 +637,9 @@ def extract_slides_stage(
                         last_submitted_dhash = cur_dhash
                         pending_change_sec = None
                         last_drained_sec = max(last_drained_sec, obs_end)
+                        page_settled_fine = cur_fine
+                        slide_refresh_count = 0
+                        drift_hits = 0
                         continue
 
                 fut: Future[str] = ocr_pool.submit(_run_ocr_task, clean_frame, cfg.hardware.prefer_gpu)
@@ -564,6 +648,9 @@ def extract_slides_stage(
                 last_submitted_dhash = cur_dhash
                 pending_change_sec = None
                 last_pending_frame = None
+                page_settled_fine = cur_fine
+                slide_refresh_count = 0
+                drift_hits = 0
 
                 while len(pending_futures) >= max_in_flight:
                     _drain_oldest()

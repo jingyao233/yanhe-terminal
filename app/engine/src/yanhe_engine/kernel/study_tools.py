@@ -11,6 +11,8 @@ import time
 from typing import Any
 import uuid
 
+from yanhe_engine.kernel.jsonio import load_json_or
+
 
 def estimate_llm_cost(text: str, model: str = "qwen3.5-flash") -> dict[str, Any]:
     """Estimate input/output tokens and RMB cost for a note generation or refinement call (E07)."""
@@ -141,12 +143,8 @@ class StudyJsonStore:
         self.pomodoro_file = self.meta_dir / "pomodoro.json"
 
     def list_mistakes(self) -> list[dict[str, Any]]:
-        if not self.mistakes_file.exists():
-            return []
-        try:
-            return json.loads(self.mistakes_file.read_text(encoding="utf-8"))
-        except Exception:
-            return []
+        data = load_json_or(self.mistakes_file, [])
+        return data if isinstance(data, list) else []
 
     def add_mistake(self, course_name: str, question: str, analysis: str, tag: str = "薄弱点") -> list[dict[str, Any]]:
         items = self.list_mistakes()
@@ -170,12 +168,9 @@ class StudyJsonStore:
         return items
 
     def get_pomodoro_stats(self) -> dict[str, Any]:
-        if not self.pomodoro_file.exists():
-            return {"total_minutes": 0, "sessions_count": 0, "history": []}
-        try:
-            return json.loads(self.pomodoro_file.read_text(encoding="utf-8"))
-        except Exception:
-            return {"total_minutes": 0, "sessions_count": 0, "history": []}
+        empty: dict[str, Any] = {"total_minutes": 0, "sessions_count": 0, "history": []}
+        data = load_json_or(self.pomodoro_file, empty)
+        return data if isinstance(data, dict) else empty
 
     def log_pomodoro(self, minutes: int, course_name: str = "专注学习") -> dict[str, Any]:
         data = self.get_pomodoro_stats()

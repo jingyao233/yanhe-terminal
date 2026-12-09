@@ -11,6 +11,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from yanhe_engine.kernel.jsonio import JsonReadError, load_json
+
 
 class ScheduleItem(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
@@ -257,7 +259,9 @@ class ScheduleStore:
     def list_items(self) -> list[ScheduleItem]:
         if not self.file.exists():
             return []
-        raw = json.loads(self.file.read_text(encoding="utf-8"))
+        raw = load_json(self.file)
+        if not isinstance(raw, list):
+            raise JsonReadError(self.file, "内容不是一份日程列表（应当以 [ 开头）")
         return [ScheduleItem.model_validate(x) for x in raw]
 
     def save_items(self, items: list[ScheduleItem]) -> None:

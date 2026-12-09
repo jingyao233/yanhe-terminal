@@ -29,6 +29,10 @@ app/engine/download/
 *.mp3
 *.flac
 *.m4a
+
+# 宣传片成片体积可控，允许随仓库一起走（不影响上面的大文件规则）
+!docs/media/promo/*.mp4
+!docs/media/promo/*.gif
 *.aac
 
 # ==============================

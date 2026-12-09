@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from yanhe_engine.kernel.jsonio import JsonReadError, load_json, load_json_or
+
 _INVALID_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _WEEK_SLOT_RE = re.compile(r"第\s*(\d+)\s*周\s*(星期[一二三四五六日天]|周[一二三四五六日天])\s*第\s*(\d+)\s*大节")
 _WEEKDAY_MAP = {"一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "日": 7, "天": 7}
@@ -47,6 +49,23 @@ def sanitize_segment(name: str, fallback: str = "untitled") -> str:
     return cleaned or fallback
 
 
+def _read_json_dict(path: Path) -> tuple[dict[str, Any], str]:
+    """Read a metadata JSON object without ever raising: returns ``(data, error_note)``.
+
+    A single corrupted ``meta.json`` must never blank out the whole course library page.
+    """
+    if not path.exists():
+        return {}, ""
+    try:
+        data = load_json(path)
+    except (OSError, JsonReadError) as exc:
+        reason = exc.reason if isinstance(exc, JsonReadError) else str(exc)
+        return {}, f"{path.name} 读取失败：{reason}"
+    if not isinstance(data, dict):
+        return {}, f"{path.name} 内容不是一份对象（应当以 {{ 开头）"
+    return data, ""
+
+
 def normalize_session_label(raw_label: str | None, *, fallback: str = "未命名课次") -> str:
     """Normalize session folder label to match `第X周 星期X 第X大节` style cleanly."""
     text = re.sub(r"[\s\u3000]+", " ", (raw_label or "")).strip()
@@ -72,7 +91,7 @@ def build_export_stem(session_dir: Path) -> str:
     meta_file = session_dir / "meta.json"
     if meta_file.exists():
         try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta = load_json(meta_file)
             course_name = str(meta.get("course_name") or course_name).strip()
             time_slot = str(meta.get("time_slot") or time_slot).strip()
             primary_title = str(meta.get("primary_title") or "").strip()
@@ -124,12 +143,13 @@ class LocalStore:
         order_file = self.config_dir / "course_order.json"
         if not order_file.exists():
             return []
-        try:
-            data = json.loads(order_file.read_text(encoding="utf-8"))
-            order = data.get("order", [])
-            return [str(x) for x in order if isinstance(x, str)]
-        except Exception:
+        data = load_json_or(order_file, {})
+        if not isinstance(data, dict):
             return []
+        order = data.get("order", [])
+        if not isinstance(order, list):
+            return []
+        return [str(x) for x in order if isinstance(x, str)]
 
     def save_course_order(self, order_keys: list[str]) -> None:
         order_file = self.config_dir / "course_order.json"
@@ -178,22 +198,18 @@ class LocalStore:
                 if not course_dir.is_dir():
                     continue
                 course_meta_path = course_dir / "course.json"
-                course_meta: dict[str, Any] = {}
-                if course_meta_path.exists():
-                    course_meta = json.loads(course_meta_path.read_text(encoding="utf-8"))
+                course_meta, course_meta_error = _read_json_dict(course_meta_path)
                 sessions: list[dict[str, Any]] = []
                 for sess_dir in sorted(course_dir.iterdir()):
                     if not sess_dir.is_dir():
                         continue
-                    meta_path = sess_dir / "meta.json"
-                    meta: dict[str, Any] = {}
-                    if meta_path.exists():
-                        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    meta, meta_error = _read_json_dict(sess_dir / "meta.json")
                     sessions.append(
                         {
                             "label": sess_dir.name,
                             "path": str(sess_dir),
                             "meta": meta,
+                            "meta_error": meta_error,
                             "has_media": any((sess_dir / "media").glob("*.mp4")) if (sess_dir / "media").exists() else False,
                             "has_notes": (sess_dir / "notes" / "notes.md").exists(),
                         }
@@ -215,6 +231,7 @@ class LocalStore:
                         "course_name": course_dir.name,
                         "path": str(course_dir),
                         "meta": course_meta,
+                        "meta_error": course_meta_error,
                         "sessions": sessions,
                     }
                 )

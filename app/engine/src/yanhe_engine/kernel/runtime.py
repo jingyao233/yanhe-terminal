@@ -11,6 +11,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from yanhe_engine.kernel.config import ConfigManager
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.plugins import PluginRegistry
 from yanhe_engine.kernel.schedule import ScheduleStore
 from yanhe_engine.kernel.secrets import SecretStore
@@ -48,13 +49,14 @@ _BOOTSTRAP_FILE = DATA_ROOT / ".storage_root.json"
 
 def _load_download_root() -> Path:
     if _BOOTSTRAP_FILE.exists():
-        try:
-            data = json.loads(_BOOTSTRAP_FILE.read_text(encoding="utf-8"))
-            p = Path(data["storage_root"]).resolve()
+        data = load_json_or(_BOOTSTRAP_FILE, {})
+        if isinstance(data, dict):
+            try:
+                p = Path(str(data["storage_root"])).resolve()
+            except (KeyError, OSError, ValueError):
+                return DATA_ROOT / "download"
             if p.exists() or p.parent.exists():
                 return p
-        except Exception:
-            pass
     return DATA_ROOT / "download"
 
 

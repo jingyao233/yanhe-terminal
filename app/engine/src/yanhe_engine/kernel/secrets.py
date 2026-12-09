@@ -36,7 +36,7 @@ class SecretStore:
             return {}
         try:
             raw = self._get_fernet().decrypt(self.secrets_file.read_bytes())
-            return json.loads(raw.decode("utf-8"))
+            return json.loads(raw.decode("utf-8-sig"))
         except Exception:
             return {}
 

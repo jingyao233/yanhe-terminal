@@ -12,6 +12,11 @@ import imagehash
 import numpy as np
 from PIL import Image
 
+#: 同一页后来补拍的认字结果，至少要比原来多这么多字才替换（防止光标抖动白折腾）。
+_OCR_REFRESH_GROWTH = 1.15
+#: 同一页补拍时，新旧文字至少要有这么多重合，才认作“同一页更完整的画面”。
+_OCR_REFRESH_MIN_SIMILARITY = 0.2
+
 _EXPLORER_OR_DESKTOP_PATTERNS = [
     re.compile(r"(此电脑|回收站|控制面板|任务管理器|资源管理器|修改日期|创建日期|文件大小|文件夹|重新启动即可更新)"),
     re.compile(r"\b(?:Users|Administrator|Desktop|Program Files|AppData)\b"),
@@ -295,6 +300,36 @@ class GlobalSlideDeduplicator:
         )
         self.slides.append(new_slide)
         return new_slide, True
+
+    def refresh_slide_text(
+        self,
+        slide: CanonicalSlide,
+        *,
+        ocr_text: str,
+        phash_str: str = "",
+    ) -> bool:
+        """Replace one page with a later, more complete capture of the SAME on-screen page.
+
+        分步动画（表格、图注逐条出现）会让第一张截图只认到半页字。这里只在“新版明显更完整”
+        时才覆盖，避免光标抖动或偶然多认一个符号把好内容换掉。
+        """
+        new_text = (ocr_text or "").strip()
+        old_text = (slide.ocr_text or "").strip()
+        if not new_text:
+            return False
+        if len(new_text) < int(len(old_text) * _OCR_REFRESH_GROWTH):
+            return False
+        if old_text:
+            similarity = jaccard_similarity(
+                normalize_ocr_tokens(old_text), normalize_ocr_tokens(new_text)
+            )
+            if similarity < _OCR_REFRESH_MIN_SIMILARITY:
+                return False
+        slide.ocr_text = new_text
+        slide.normalized_tokens = normalize_ocr_tokens(new_text)
+        if phash_str:
+            slide.phash = phash_str
+        return True
 
     def prune_transient_slides(self, min_duration_sec: float = 1.2) -> int:
         """Remove short-lived blank/transition flash slides while keeping text-bearing slides."""

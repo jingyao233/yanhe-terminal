@@ -291,11 +291,31 @@ def dedup_and_merge_segments(segments: list[dict[str, Any]]) -> list[dict[str, A
 
         st = float(seg.get("start", seg.get("start_sec", 0.0)))
         en = float(seg.get("end", st + 3.0))
-        if cleaned and len(cleaned[-1]["text"]) < 65 and not re.search(r"[。！？!?]$", cleaned[-1]["text"]) and st - cleaned[-1]["end"] < 2.2:
-            cleaned[-1]["text"] = f"{cleaned[-1]['text']}，{txt}".replace("，，", "，")
-            cleaned[-1]["end"] = en
+        entry: dict[str, Any] = {"start": st, "end": en, "text": txt}
+        # Keep the recognizer's confidence signals: they are the only way to tell a real sentence
+        # from a hallucination on silence (e.g. Whisper regurgitating subtitle boilerplate).
+        for key in ("avg_logprob", "no_speech_prob"):
+            if seg.get(key) is not None:
+                entry[key] = float(seg[key])
+
+        prev = cleaned[-1] if cleaned else None
+        if (
+            prev is not None
+            and len(prev["text"]) < 65
+            and not re.search(r"[。！？!?]$", prev["text"])
+            and st - prev["end"] < 2.2
+        ):
+            prev["text"] = f"{prev['text']}，{txt}".replace("，，", "，")
+            prev["end"] = en
+            # Merged span keeps the worst confidence of its parts.
+            if "avg_logprob" in entry:
+                prev_lp = prev.get("avg_logprob")
+                prev["avg_logprob"] = entry["avg_logprob"] if prev_lp is None else min(prev_lp, entry["avg_logprob"])
+            if "no_speech_prob" in entry:
+                prev_ns = prev.get("no_speech_prob")
+                prev["no_speech_prob"] = entry["no_speech_prob"] if prev_ns is None else max(prev_ns, entry["no_speech_prob"])
         else:
-            cleaned.append({"start": st, "end": en, "text": txt})
+            cleaned.append(entry)
     return cleaned
 
 
