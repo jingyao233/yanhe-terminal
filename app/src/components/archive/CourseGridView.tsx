@@ -7,7 +7,11 @@ interface CourseGridViewProps {
   courses: any[];
   confirmDeleteKey: string | null;
   onOpenSession: (sessionPath: string) => void;
-  onResumeSession: (sessionPath: string, title: string) => void;
+  onResumeSession: (
+    sessionPath: string,
+    title: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => void;
   onDragMoveSession: (sessionPath: string, targetCourse: string) => Promise<void>;
   onRenameCourse: (coursePath: string, newName: string) => Promise<boolean>;
   onRenameSession: (sessionPath: string, newLabel: string) => Promise<boolean>;
@@ -225,6 +229,9 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                 {c.sessions?.map((s: any, sIdx: number) => {
                   const primaryTitle = s.meta?.primary_title || s.label;
                   const timeBadge = s.meta?.time_slot || s.label;
+                  const isSkippedEmpty = Boolean(s.skipped_empty || s.meta?.skipped_empty);
+                  const skipReason = String(s.skip_reason || s.meta?.skip_reason || "无有效课件或人声");
+                  const canRerun = Boolean(s.has_media || s.session_id || s.meta?.session_id || s.has_notes);
                   return (
                     <div
                       key={s.path || sIdx}
@@ -285,8 +292,18 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                             onClick={() => onOpenSession(s.path)}
                             className="min-w-0 flex-1 px-2.5 py-2.5 text-left"
                           >
-                            <div className="truncate text-sm font-semibold text-[var(--rl-ink)]">
-                              {primaryTitle}
+                            <div className="flex items-center gap-1.5">
+                              <span className="truncate text-sm font-semibold text-[var(--rl-ink)]">
+                                {primaryTitle}
+                              </span>
+                              {isSkippedEmpty && (
+                                <span
+                                  title={skipReason}
+                                  className="shrink-0 border border-amber-500/60 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-amber-500"
+                                >
+                                  空课 · 已跳过
+                                </span>
+                              )}
                             </div>
                             {timeBadge !== primaryTitle && (
                               <div className="mt-0.5 truncate font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)]">
@@ -307,13 +324,30 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                               <Pencil className="h-3 w-3" />
                             </button>
                           </TechTooltip>
-                          {s.has_media && (
-                            <TechTooltip termKey="archive_resume">
+                          {canRerun && (
+                            <TechTooltip
+                              compact
+                              label={
+                                isSkippedEmpty
+                                  ? "强制完整识别（跳过空课检测）"
+                                  : "重跑完整流程（无原视频时自动重拉流）"
+                              }
+                            >
                               <button
-                                onClick={() => onResumeSession(s.path, primaryTitle)}
-                                className="px-1.5 py-0.5 font-mono-tech text-[11px] text-[var(--rl-accent)] opacity-75 transition-opacity hover:underline hover:opacity-100"
+                                onClick={() =>
+                                  onResumeSession(
+                                    s.path,
+                                    primaryTitle,
+                                    isSkippedEmpty ? { forceRun: true, mode: "full" } : { mode: "full" }
+                                  )
+                                }
+                                className={`px-1.5 py-0.5 font-mono-tech text-[11px] transition-opacity ${
+                                  isSkippedEmpty
+                                    ? "border border-amber-500/50 bg-amber-500/10 font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
+                                    : "text-[var(--rl-accent)] opacity-75 hover:underline hover:opacity-100"
+                                }`}
                               >
-                                {s.has_notes ? "重跑" : "续跑"}
+                                {isSkippedEmpty ? "强制识别" : s.has_notes ? "重跑" : "续跑"}
                               </button>
                             </TechTooltip>
                           )}

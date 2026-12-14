@@ -75,6 +75,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [diagResult, setDiagResult] = useState<any>(null);
   const [diagLoading, setDiagLoading] = useState(false);
   const [backupResult, setBackupResult] = useState<{ path: string; size_bytes: number; file_count: number } | null>(null);
+  const [junkLoading, setJunkLoading] = useState(false);
+  const [junkMessage, setJunkMessage] = useState<string | null>(null);
   const [backupLoading, setBackupLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [updateMirror, setUpdateMirror] = useState<string>("");
@@ -278,6 +280,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const themeChoices = THEME_REGISTRY;
+
+  const handleScanAndCleanJunk = async () => {
+    setJunkLoading(true);
+    setActionError(null);
+    setJunkMessage(null);
+    try {
+      const scanRes = await fetch(`${engineUrl}/api/storage/junk-scan`);
+      if (!scanRes.ok) {
+        setActionError("扫描无用缓存失败，请稍后重试。");
+        return;
+      }
+      const scanData = await scanRes.json();
+      if (!scanData.count) {
+        setJunkMessage("当前工作区非常干净，没有可清理的临时缓存或残留音频。");
+        return;
+      }
+      const cleanRes = await fetch(`${engineUrl}/api/storage/junk-clean`, { method: "POST" });
+      if (!cleanRes.ok) {
+        setActionError("清理缓存失败，请检查文件是否正被占用。");
+        return;
+      }
+      const cleanData = await cleanRes.json();
+      setJunkMessage(`已清理 ${cleanData.removed_count} 项无用残留，释放空间 ${cleanData.freed_mb} MB。`);
+    } catch {
+      setActionError("无法连接本地引擎执行清理。");
+    } finally {
+      setJunkLoading(false);
+    }
+  };
 
   const refreshGpuStatus = React.useCallback(async () => {
     try {
@@ -1112,8 +1143,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {backupLoading ? "打包中..." : "整库打包备份 (ZIP)"}
                 </button>
               </TechTooltip>
+              <button
+                onClick={handleScanAndCleanJunk}
+                disabled={junkLoading}
+                className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 text-xs font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                {junkLoading ? "扫描清理中..." : "清理无用缓存"}
+              </button>
             </div>
           </div>
+
+          {junkMessage && (
+            <div className="border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-[var(--rl-ink)]">
+              {junkMessage}
+            </div>
+          )}
 
           {actionError && (
             <div className="border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-500">

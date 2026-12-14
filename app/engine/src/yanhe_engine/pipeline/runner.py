@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import array
 import json
+import re
 import threading
 import time
+import wave
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
@@ -14,6 +18,7 @@ from yanhe_engine.hardware.gpu import probe_hardware
 from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.cache import StageCache, compute_params_hash
 from yanhe_engine.kernel.config import AppConfig
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import SessionPaths
 from yanhe_engine.pipeline.asr_cleanup import (
     HomophoneCorrector,
@@ -51,6 +56,83 @@ class PipelineMetrics:
     gpu_backend: str
     gpu_device: str
     cache_hit_slides: bool = False
+    skipped_empty: bool = False
+    skip_reason: str = ""
+
+
+def _resolve_session_id(session_paths: SessionPaths, explicit_id: str = "") -> str:
+    if explicit_id and explicit_id.strip():
+        return explicit_id.strip()
+    sm = load_json_or(session_paths.media / "session_meta.json", {})
+    if isinstance(sm, dict) and str(sm.get("session_id") or "").strip():
+        return str(sm["session_id"]).strip()
+    old_meta = load_json_or(session_paths.meta_file, {})
+    if isinstance(old_meta, dict) and str(old_meta.get("session_id") or "").strip():
+        return str(old_meta["session_id"]).strip()
+    return ""
+
+
+def _estimate_active_speech_seconds(wav_path: Path, *, chunk_sec: float = 0.25, rms_threshold: float = 420.0) -> float:
+    """Fast energy-based estimate of active non-silent audio seconds on 16kHz mono PCM WAV."""
+    if not wav_path.exists():
+        return 0.0
+    try:
+        with wave.open(str(wav_path), "rb") as wf:
+            rate = wf.getframerate()
+            channels = wf.getnchannels()
+            sampwidth = wf.getsampwidth()
+            if rate <= 0 or sampwidth != 2:
+                return 0.0
+            frames_per_chunk = max(1, int(rate * chunk_sec))
+            active = 0.0
+            while True:
+                raw = wf.readframes(frames_per_chunk)
+                if not raw:
+                    break
+                samples = array.array("h")
+                samples.frombytes(raw)
+                n = len(samples)
+                if n == 0:
+                    break
+                step = max(1, channels)
+                sq_sum = 0.0
+                cnt = 0
+                for idx in range(0, n, step * 4):
+                    v = samples[idx]
+                    sq_sum += v * v
+                    cnt += 1
+                if cnt > 0:
+                    rms = (sq_sum / cnt) ** 0.5
+                    if rms >= rms_threshold:
+                        active += (n / channels) / float(rate)
+            return round(active, 2)
+    except Exception:
+        return 0.0
+
+
+def _apply_course_config_override(cfg: AppConfig, session_root: Path) -> AppConfig:
+    """Merge per-course config_override.json (if present) onto a deep copy of AppConfig."""
+    override_file = session_root.parent / "config_override.json"
+    if not override_file.exists():
+        return cfg
+    override = load_json_or(override_file, {})
+    if not isinstance(override, dict) or not override:
+        return cfg
+    merged = cfg.model_copy(deep=True)
+    for section in ("llm", "asr", "slides", "hardware", "retention"):
+        patch = override.get(section)
+        if not isinstance(patch, dict):
+            continue
+        sub = getattr(merged, section, None)
+        if sub is None:
+            continue
+        for k, v in patch.items():
+            if hasattr(sub, k) and v is not None:
+                try:
+                    setattr(sub, k, v)
+                except Exception:
+                    pass
+    return merged
 
 
 def run_phase0_pipeline(
@@ -67,11 +149,14 @@ def run_phase0_pipeline(
     transcribe_asr: bool = True,
     ai_proofread: bool = True,
     generate_notes: bool = True,
+    force_run: bool = False,
+    session_id: str = "",
     on_progress: ProgressCallback | None = None,
 ) -> PipelineMetrics:
     """Execute Phase 0/1 pipeline: Slide Extraction, ASR/Transcript Import, AI Hub & Notes."""
     t0 = time.perf_counter()
     session_paths.ensure_dirs()
+    cfg = _apply_course_config_override(cfg, session_paths.root)
     cache = StageCache(session_paths.cache)
     hw = probe_hardware(
         prefer_gpu=cfg.hardware.prefer_gpu,
@@ -108,6 +193,8 @@ def run_phase0_pipeline(
         transcribe_asr=transcribe_asr,
         ai_proofread=ai_proofread,
         generate_notes=generate_notes,
+        force_run=force_run,
+        session_id=session_id,
         emit=emit,
         hw=hw,
         hub=hub,
@@ -123,18 +210,45 @@ def _cleanup_unretained_media(
     session_paths: SessionPaths,
     cfg: AppConfig,
 ) -> None:
-    """Always remove temporary downloaded video / extracted wav if not marked to keep."""
-    if not cfg.retention.keep_video and video_path.exists():
-        try:
-            if video_path.resolve().parent == session_paths.media.resolve():
-                video_path.unlink(missing_ok=True)
-        except Exception:
-            pass
+    """Always remove temporary downloaded video / audio / media metadata if not marked to keep."""
+    if not cfg.retention.keep_video:
+        if video_path.exists():
+            try:
+                if video_path.resolve().parent == session_paths.media.resolve():
+                    video_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        for name in ("vga.mp4", "video.mp4", "session_meta.json"):
+            p = session_paths.media / name
+            if p.exists():
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        for pat in ("*.part", "*.tmp"):
+            for p in session_paths.media.glob(pat):
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
     if not cfg.retention.keep_audio:
         wav_path = session_paths.cache / "audio_16k.wav"
         if wav_path.exists():
             try:
                 wav_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+        for pat in ("*.aac", "*.m4a"):
+            for p in session_paths.media.glob(pat):
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    pass
+    if not cfg.retention.keep_video and not cfg.retention.keep_audio:
+        ckpt = session_paths.cache / "slides_ckpt.json"
+        if ckpt.exists():
+            try:
+                ckpt.unlink(missing_ok=True)
             except Exception:
                 pass
 
@@ -154,11 +268,46 @@ def _run_pipeline_inner(
     transcribe_asr: bool = True,
     ai_proofread: bool = True,
     generate_notes: bool = True,
+    force_run: bool = False,
+    session_id: str = "",
     emit: Callable[..., None],
     hw: Any,
     hub: UnifiedModelHub,
     cache: StageCache,
 ) -> PipelineMetrics:
+    resolved_session_id = _resolve_session_id(session_paths, session_id)
+
+    def _build_empty_skip_result(reason: str, slide_res_obj: SlideExtractionResult, hw_list: list[str], asr_cnt: int) -> PipelineMetrics:
+        meta_payload: dict[str, Any] = {
+            "primary_title": f"{time_slot or session_paths.root.name}（空课）",
+            "time_slot": time_slot or session_paths.root.name,
+            "course_name": resolve_course_name(session_paths.root),
+            "hotwords_count": len(hw_list),
+            "processed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "skipped_empty": True,
+            "skip_reason": reason,
+        }
+        if resolved_session_id:
+            meta_payload["session_id"] = resolved_session_id
+        session_paths.meta_file.write_text(json.dumps(meta_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        elapsed = round(time.perf_counter() - t0, 2)
+        m = PipelineMetrics(
+            total_frames_sampled=slide_res_obj.total_sampled,
+            non_ppt_filtered=slide_res_obj.non_ppt_filtered,
+            revisit_merged=slide_res_obj.revisit_merged,
+            unique_slides=slide_res_obj.unique_slides,
+            hotwords_count=len(hw_list),
+            asr_segments_cleaned=asr_cnt,
+            homophone_fixes=0,
+            elapsed_sec=elapsed,
+            gpu_backend=hw.backend,
+            gpu_device=hw.device_name,
+            cache_hit_slides=slide_res_obj.cache_hit_slides,
+            skipped_empty=True,
+            skip_reason=reason,
+        )
+        emit("done", 100.0, f"检测到空课（{reason}），已标记并跳过识别", metrics=asdict(m))
+        return m
     slides_index_path = session_paths.slides / "slides_index.json"
     slides_ocr_path = session_paths.slides / "slides_ocr.md"
     hotwords_path = session_paths.transcript / "hotwords.txt"
@@ -240,13 +389,13 @@ def _run_pipeline_inner(
         finally:
             slides_done_evt.set()
 
-    def _run_asr_branch() -> list[dict[str, Any]]:
+    def _run_asr_branch(asr_hotwords: list[str] | None = None) -> list[dict[str, Any]]:
         if slides_done_evt.is_set():
             emit("asr", 78.0, "正在执行高精度语音识别...")
         return transcribe_with_faster_whisper(
             video_path=video_path,
             session_paths=session_paths,
-            hotwords=list(cfg.asr.custom_hotwords),
+            hotwords=list(asr_hotwords if asr_hotwords is not None else cfg.asr.custom_hotwords),
             model_size=cfg.asr.whisper_model_size,
             cfg=cfg,
             asr_api_key=asr_api_key,
@@ -254,38 +403,85 @@ def _run_pipeline_inner(
             slides_done_evt=slides_done_evt,
         )
 
+    def _pre_extract_audio() -> None:
+        from yanhe_engine.pipeline.asr_engines import extract_clean_audio
+
+        wav_path = session_paths.cache / "audio_16k.wav"
+        if not wav_path.exists():
+            extract_clean_audio(video_path, wav_path)
+
     if need_live_asr and (need_live_slides or has_manual_slides):
+        # 先并发跑“PPT 提取”和“16kHz 音频提取”，拿到当堂 PPT 热词后再带热词语音识别
         with ThreadPoolExecutor(max_workers=2) as stage_pool:
             slides_fut: Future[SlideExtractionResult] = stage_pool.submit(_run_slides_branch)
-            asr_fut: Future[list[dict[str, Any]]] = stage_pool.submit(_run_asr_branch)
+            audio_fut: Future[None] = stage_pool.submit(_pre_extract_audio)
             slide_res = slides_fut.result()
-            raw_segments = asr_fut.result()
+            audio_fut.result()
     else:
         slide_res = _run_slides_branch()
+
+    # 空课第一道闸门（在跑 ASR 之前快速省去 GPU/AI 耗时）：无有效课件且整课活跃人声 < 30 秒
+    wav_probe = session_paths.cache / "audio_16k.wav"
+    if (
+        not force_run
+        and extract_slides
+        and transcribe_asr
+        and not has_manual_transcript
+        and not has_manual_slides
+        and not has_cached_transcript
+        and slide_res.unique_slides == 0
+        and wav_probe.exists()
+    ):
+        active_sec = _estimate_active_speech_seconds(wav_probe)
+        if active_sec < 30.0:
+            return _build_empty_skip_result(
+                f"无有效课件且有效人声仅 {active_sec:.0f} 秒（疑似放假/调课空课）",
+                slide_res,
+                [],
+                0,
+            )
+
+    local_hotwords = filter_clean_hotwords(slide_res.all_ocr_texts, max_terms=20)
+    hotwords = hub.summarize_hotwords(slide_res.all_ocr_texts, local_hotwords)
+    course_glossary_path = session_paths.root.parent / "glossary.json"
+    course_terms_map = TermGlossary.merge_course_hotwords(course_glossary_path, hotwords)
+    course_std_terms = list(course_terms_map.keys())
+    hotwords_path.write_text("\n".join(hotwords), encoding="utf-8")
+    emit("hotwords", 76.0, f"已生成洁净学科热词 {len(hotwords)} 条（课程术语库 {len(course_std_terms)} 条）")
+    merged_hotwords = list(dict.fromkeys([*hotwords, *course_std_terms, *cfg.asr.custom_hotwords]))
+
+    if not (need_live_asr and (need_live_slides or has_manual_slides)):
         if has_manual_transcript and existing_transcript_json is not None:
             emit("asr", 78.0, f"正在导入本地逐字稿: {existing_transcript_json.name}")
             raw_segments = load_local_transcript(existing_transcript_json)
         elif has_cached_transcript:
             emit("asr", 78.0, "命中逐字稿断点缓存，跳过重复语音识别")
-            cleaned_segments = json.loads(existing_cleaned_json.read_text(encoding="utf-8"))
+            cleaned_segments = load_json_or(existing_cleaned_json, [])
             asr_cleaned_count = len(cleaned_segments)
         elif has_cached_raw_asr:
             emit("asr", 90.0, "命中原始听写断点缓存，跳过重复语音识别")
-            staged = json.loads(existing_raw_json.read_text(encoding="utf-8"))
+            staged = load_json_or(existing_raw_json, [])
             asr_cleaned_count = len(staged)
         elif need_live_asr:
-            raw_segments = _run_asr_branch()
+            raw_segments = _run_asr_branch(merged_hotwords)
+    else:
+        raw_segments = _run_asr_branch(merged_hotwords)
 
-    local_hotwords = filter_clean_hotwords(slide_res.all_ocr_texts, max_terms=20)
-    hotwords = hub.summarize_hotwords(slide_res.all_ocr_texts, local_hotwords)
-    hotwords_path.write_text("\n".join(hotwords), encoding="utf-8")
-    emit("hotwords", 76.0, f"已生成洁净学科热词 {len(hotwords)} 条")
+    # 空课第二道闸门（防止挂着 1 页待机公告屏但老师没来）：有效 PPT <= 1 页且有效人声文字 < 60 字
+    if not force_run and extract_slides and transcribe_asr and slide_res.unique_slides <= 1 and not has_cached_transcript:
+        raw_chars = sum(len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", str(s.get("text", "")))) for s in (raw_segments or staged))
+        if raw_chars < 60:
+            return _build_empty_skip_result(
+                f"仅检测到 {slide_res.unique_slides} 页静态画面且有效讲解不足 {raw_chars} 字",
+                slide_res,
+                hotwords,
+                0,
+            )
 
     models_dir = find_models_dir(session_paths.root)
     course_name = resolve_course_name(session_paths.root)
     glossary_fixes = 0
     slide_aligned_fixes = 0
-    merged_hotwords = list(dict.fromkeys([*hotwords, *cfg.asr.custom_hotwords]))
     hotword_homophone = HotwordHomophoneCorrector(merged_hotwords)
     slide_contexts = build_slide_context(slides_index_path)
     slide_corrector = SlideAlignedCorrector(slide_contexts)
@@ -313,7 +509,7 @@ def _run_pipeline_inner(
                 cleaned, seg_fixes = slide_corrector.correct_segment(cleaned, s_start, s_end)
                 slide_aligned_fixes += len(seg_fixes)
             asr_cleaned_count += 1
-            entry = {**seg, "text": cleaned, "raw_text": text}
+            entry = {**seg, "text": cleaned, "raw_text": text, "homophone_applied": bool(cfg.asr.local_homophone_correction)}
             if seg_fixes:
                 entry["ppt_aligned_fixes"] = seg_fixes
             staged.append(entry)
@@ -322,21 +518,27 @@ def _run_pipeline_inner(
             json.dumps(staged, indent=2, ensure_ascii=False), encoding="utf-8"
         )
     elif staged and cfg.asr.local_homophone_correction:
-        custom_dict = models_dir / "homophones.json" if models_dir else None
-        corrector = HomophoneCorrector.load_with_builtin(custom_dict if custom_dict and custom_dict.exists() else None)
-        for seg in staged:
-            cleaned = str(seg.get("text", ""))
-            cleaned, pairs = corrector.apply(cleaned)
-            homophone_fixes += len(pairs)
-            cleaned, hw_pairs = hotword_homophone.apply(cleaned)
-            homophone_fixes += len(hw_pairs)
-            seg["text"] = cleaned
-        s_count, _ = slide_corrector.apply_to_segments(staged)
-        slide_aligned_fixes += s_count
+        pending_segs = [s for s in staged if not s.get("homophone_applied")]
+        if pending_segs:
+            custom_dict = models_dir / "homophones.json" if models_dir else None
+            corrector = HomophoneCorrector.load_with_builtin(custom_dict if custom_dict and custom_dict.exists() else None)
+            for seg in pending_segs:
+                cleaned = str(seg.get("text", ""))
+                cleaned, pairs = corrector.apply(cleaned)
+                homophone_fixes += len(pairs)
+                cleaned, hw_pairs = hotword_homophone.apply(cleaned)
+                homophone_fixes += len(hw_pairs)
+                seg["text"] = cleaned
+                seg["homophone_applied"] = True
+            s_count, _ = slide_corrector.apply_to_segments(pending_segs)
+            slide_aligned_fixes += s_count
 
     if staged:
         glossary_custom = models_dir / "glossary.json" if models_dir else None
-        glossary = TermGlossary.load_with_builtin(glossary_custom if glossary_custom and glossary_custom.exists() else None)
+        glossary = TermGlossary.load_with_builtin(
+            glossary_custom if glossary_custom and glossary_custom.exists() else None,
+            course_glossary_path=course_glossary_path if course_glossary_path.exists() else None,
+        )
         ai_proofread_enabled = ai_proofread and hub.is_ready
         if ai_proofread_enabled:
             emit("asr_cleanup", 91.5, f"AI 整段整理逐字稿（{len(staged)} 段 · 课程「{course_name}」）...")
@@ -410,17 +612,22 @@ def _run_pipeline_inner(
     fallback_title = session_paths.root.name
     speech_snippets = [str(s.get("text", "")) for s in cleaned_segments[:20]]
     primary_title = hub.summarize_lecture_title(slide_res.all_ocr_texts, speech_snippets, fallback_title)
-    meta_payload = {
+    meta_payload: dict[str, Any] = {
         "primary_title": primary_title,
         "time_slot": time_slot or session_paths.root.name,
         "course_name": resolve_course_name(session_paths.root),
         "hotwords_count": len(hotwords),
+        "processed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "skipped_empty": False,
+        "skip_reason": "",
     }
+    if resolved_session_id:
+        meta_payload["session_id"] = resolved_session_id
     session_paths.meta_file.write_text(json.dumps(meta_payload, indent=2, ensure_ascii=False), encoding="utf-8")
 
     if generate_notes:
         slides_data = (
-            json.loads(slides_index_path.read_text(encoding="utf-8"))
+            load_json_or(slides_index_path, {"slides": []})
             if slides_index_path.exists()
             else {"slides": []}
         )

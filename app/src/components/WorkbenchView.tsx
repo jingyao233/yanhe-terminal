@@ -157,6 +157,11 @@ interface WorkbenchViewProps {
   costInfo: any;
   onExport: (fmt: "pdf" | "pptx" | "docx" | "md" | "txt" | "srt") => void;
   onExportHandout: () => Promise<void>;
+  onResumeSession?: (
+    sessionDir: string,
+    label: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => void;
   onSaveNotes: () => Promise<void>;
   onCaptureSlide: (timestampSec: number) => Promise<void>;
   onReorderSlides: (orderedIds: string[]) => Promise<void>;
@@ -200,6 +205,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   costInfo,
   onExport,
   onExportHandout,
+  onResumeSession,
   onSaveNotes,
   onCaptureSlide,
   onReorderSlides,
@@ -277,7 +283,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     if (owner && owner.source !== source && now < owner.until) {
       return;
     }
-    scrollOwnerRef.current = { source, until: now + 900 };
+    scrollOwnerRef.current = { source, until: now + 1400 };
     scrollSeqRef.current += 1;
     setScrollSyncTarget({
       source,
@@ -437,6 +443,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   return (
     <div className="flex h-full flex-col gap-3">
       <WorkbenchToolbar
+        engineUrl={engineUrl}
+        onJumpToTime={onJumpToTime}
+        onJumpToSlide={onJumpToSlide}
+        notesDraft={notesDraft}
         courses={courses}
         activeCourse={activeCourse}
         courseSessions={courseSessions}
@@ -453,12 +463,43 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         sessionDetail={sessionDetail}
         onExport={onExport}
         onExportHandout={handleExportHandoutClick}
+        onResumeSession={onResumeSession}
         handoutBusy={handoutBusy}
         onApplyStudyPreset={applyStudyPreset}
         onResetLayout={resetDefaultLayout}
         syncScroll={syncScroll}
         onToggleSyncScroll={() => setSyncScroll((v) => !v)}
       />
+
+      {sessionDetail && Boolean(activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty) && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-amber-500/60 bg-amber-500/10 px-4 py-2.5 text-xs">
+          <div className="space-y-0.5">
+            <div className="font-mono-tech text-[11px] font-bold text-amber-500">
+              EMPTY SESSION // 空课已跳过识别
+            </div>
+            <div className="text-[var(--rl-ink)]">
+              {activeSessObj?.skip_reason ||
+                activeSessObj?.meta?.skip_reason ||
+                "检测到无有效课件且无人讲解（疑似放假/调课空课），已保留课次目录并跳过后续识别。"}
+            </div>
+          </div>
+          {onResumeSession && (
+            <button
+              type="button"
+              onClick={() =>
+                onResumeSession(
+                  sessionDetail.session_dir,
+                  activeSessObj?.meta?.primary_title || activeSessObj?.label || "当前课次",
+                  { forceRun: true, mode: "full" }
+                )
+              }
+              className="shrink-0 border border-amber-500 bg-amber-500 px-3.5 py-1.5 font-semibold text-black transition-opacity hover:opacity-90"
+            >
+              强制识别此课（跑完整流程）
+            </button>
+          )}
+        </div>
+      )}
 
       {!sessionDetail ? (
         <RhinePanelFrame className="p-12 text-center text-sm text-[var(--rl-muted)]">
@@ -526,6 +567,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   className={spanClass("editor")}
                 >
                   <NoteEditorPanel
+                    sessionKey={sessionDetail.session_dir}
                     notesDraft={notesDraft}
                     setNotesDraft={setNotesDraft}
                     richNotesEnabled={isPluginOn("rich-notes")}

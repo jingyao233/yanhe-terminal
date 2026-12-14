@@ -327,6 +327,78 @@ function resolveGh() {
   fail("找不到已登录的 GitHub CLI。请安装 gh，并先运行 gh auth login。");
 }
 
+function runWithRetry(command, args, cwd, retries = 3, extraEnv = {}) {
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    log(`执行（第 ${attempt}/${retries} 次）：${command} ${args.join(" ")}`);
+    const result = spawnSync(command, args, {
+      cwd,
+      stdio: "inherit",
+      env: { ...process.env, ...extraEnv },
+    });
+    if (!result.error && result.status === 0) return;
+    if (attempt < retries) {
+      const waitSec = attempt * 5;
+      log(`上传中断，${waitSec} 秒后自动重试...`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waitSec * 1000);
+    } else {
+      fail(`命令在 ${retries} 次尝试后仍失败：${command}`);
+    }
+  }
+}
+
+function trimEngineBundle(engineDistDir) {
+  let removedFiles = 0;
+  let savedBytes = 0;
+  const walk = (dir) => {
+    if (!fs.existsSync(dir)) return;
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name === "__pycache__" || entry.name === "tests" || entry.name === "test") {
+          const sz = calcDirSize(full);
+          fs.rmSync(full, { recursive: true, force: true });
+          removedFiles += 1;
+          savedBytes += sz;
+          continue;
+        }
+        walk(full);
+      } else if (entry.isFile() && entry.name.endsWith(".pdb")) {
+        savedBytes += fs.statSync(full).size;
+        fs.unlinkSync(full);
+        removedFiles += 1;
+      }
+    }
+  };
+  const calcDirSize = (d) => {
+    let total = 0;
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      total += e.isDirectory() ? calcDirSize(p) : fs.statSync(p).size;
+    }
+    return total;
+  };
+  walk(path.join(engineDistDir, "_internal"));
+  if (removedFiles > 0) {
+    log(`已精简引擎冗余调试符号与测试目录（清理 ${removedFiles} 项，减重 ${(savedBytes / 1024 / 1024).toFixed(1)} MB）。`);
+  }
+}
+
+function adviseReleaseMode(fullMode) {
+  try {
+    const diff = spawnSync("git", ["status", "--porcelain"], { cwd: repoRoot, encoding: "utf8" });
+    if (diff.status !== 0 || !diff.stdout) return;
+    const lines = diff.stdout.split(/\r?\n/).filter(Boolean);
+    const touchedEngine = lines.some((l) => l.includes("app/engine/"));
+    if (!touchedEngine && fullMode) {
+      log("提示：检测到本次未修改 app/engine/ 后端引擎，日常发版可改用不带 --full 的轻量模式（仅 ~4.5 MB，上传快数十倍）。");
+    } else if (touchedEngine && !fullMode) {
+      log("提示：检测到 app/engine/ 有改动，若需让用户端同步更新 Python 引擎，请使用 --full 模式。");
+    }
+  } catch {
+    // ignore git probe errors
+  }
+}
+
 function publish(gh, tag, version, notesPath, files, forceRepublish = false) {
   const repoArgs = ["-R", `${owner}/${repository}`];
   const view = spawnSync(gh, ["release", "view", tag, ...repoArgs], { stdio: "ignore" });
@@ -346,12 +418,20 @@ function publish(gh, tag, version, notesPath, files, forceRepublish = false) {
     log(`创建 Release ${tag}。`);
     run(gh, ["release", "create", tag, ...repoArgs, "--title", tag, "--notes-file", notesPath], repoRoot);
   }
-  // 直接按规范文件名上传，不做任何复制/改名（改名会留下旧副本，正是 v0.2.0 校验失败的根因）
-  const uploadArgs = files.map((file) => {
+  // 小文件先传，大文件(.exe/.zip)单独走带自动重试的上传，降低网络抖动整批重传开销
+  const uploadFiles = files.map((file) => {
     assertAssetName(path.basename(file));
     return file;
   });
-  run(gh, ["release", "upload", tag, ...repoArgs, ...uploadArgs, "--clobber"], repoRoot);
+  const smallFiles = uploadFiles.filter((f) => fs.statSync(f).size < 20 * 1024 * 1024);
+  const largeFiles = uploadFiles.filter((f) => fs.statSync(f).size >= 20 * 1024 * 1024);
+  if (smallFiles.length > 0) {
+    runWithRetry(gh, ["release", "upload", tag, ...repoArgs, ...smallFiles, "--clobber"], repoRoot, 3);
+  }
+  for (const lf of largeFiles) {
+    log(`开始上传大文件 ${path.basename(lf)}（支持失败自动重试）...`);
+    runWithRetry(gh, ["release", "upload", tag, ...repoArgs, lf, "--clobber"], repoRoot, 3);
+  }
 }
 
 function main() {
@@ -383,6 +463,7 @@ function main() {
   ];
   log(`版本检查通过：${tag}。`);
   log("RELEASE_NOTES.md 存在且有内容。");
+  adviseReleaseMode(fullMode);
 
   if (dryRun) {
     const plannedFiles = [
@@ -427,8 +508,14 @@ function main() {
       "--hidden-import", "uvicorn.protocols.http.auto",
       "--hidden-import", "uvicorn.protocols.websockets.auto",
       "--hidden-import", "uvicorn.lifespan.on",
+      "--exclude-module", "pytest",
+      "--exclude-module", "tkinter",
+      "--exclude-module", "_tkinter",
+      "--exclude-module", "matplotlib",
+      "--exclude-module", "IPython",
       "src/yanhe_engine/cli_entry.py",
     ], path.join(appDir, "engine"), false, buildEnv);
+    trimEngineBundle(path.join(appDir, "engine", "dist", "yanhe-engine"));
     verifyEngineBundle(path.join(appDir, "engine", "dist", "yanhe-engine"));
   } else if (!gpuPackOnly) {
     log(`开始轻量本地打包：${tag}。`);
@@ -477,7 +564,7 @@ function main() {
       ], repoRoot);
     }
     log("正在上传显卡加速包（约 1 GB，请耐心等待）...");
-    run(gh, ["release", "upload", packTag, ...repoArgs, zipPath, manifestPath, "--clobber"], repoRoot);
+    runWithRetry(gh, ["release", "upload", packTag, ...repoArgs, zipPath, manifestPath, "--clobber"], repoRoot, 3);
     log(`显卡加速包已发布到 ${packTag}，后续版本无需重传。`);
   }
 }

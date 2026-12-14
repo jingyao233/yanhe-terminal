@@ -67,7 +67,7 @@ def get_session_detail(session_dir: str = Query(...)) -> dict[str, Any]:
 @router.get("/api/slides/image")
 def get_slide_image(path: str = Query(...)) -> FileResponse:
     target = Path(path).resolve()
-    if not str(target).startswith(str(ctx.store.root)) or not target.exists():
+    if not target.is_relative_to(ctx.store.root.resolve()) or not target.exists():
         raise HTTPException(status_code=404, detail="Slide image not found")
     return FileResponse(target)
 
@@ -77,7 +77,7 @@ def export_session(req: SessionExportRequest) -> dict[str, Any]:
     from yanhe_engine.pipeline.exporter import export_session_artifact
 
     target = Path(req.session_dir).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access outside download root denied")
     try:
         out_path = export_session_artifact(target, req.format)  # type: ignore[arg-type]
@@ -89,7 +89,7 @@ def export_session(req: SessionExportRequest) -> dict[str, Any]:
 @router.get("/api/media/video")
 def stream_video(path: str = Query(...)) -> FileResponse:
     target = Path(path).resolve()
-    if not str(target).startswith(str(ctx.store.root)) or not target.exists():
+    if not target.is_relative_to(ctx.store.root.resolve()) or not target.exists():
         raise HTTPException(status_code=404, detail="Video not found")
     return FileResponse(target, media_type="video/mp4")
 
@@ -99,7 +99,7 @@ def api_delete_slide(body: dict[str, str]) -> dict[str, Any]:
     from yanhe_engine.pipeline.proofreader import delete_slide
 
     target = Path(body["session_dir"]).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
     return delete_slide(target, body["slide_id"])
 
@@ -109,7 +109,7 @@ def api_reorder_slides(body: dict[str, Any]) -> dict[str, Any]:
     from yanhe_engine.pipeline.proofreader import reorder_slides
 
     target = Path(body["session_dir"]).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
     ordered = body.get("ordered_ids") if body.get("ordered_ids") is not None else body.get("order")
     if not isinstance(ordered, list):
@@ -122,7 +122,7 @@ def api_capture_slide(body: dict[str, Any]) -> dict[str, Any]:
     from yanhe_engine.pipeline.proofreader import capture_manual_slide
 
     target = Path(body["session_dir"]).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
     try:
         return capture_manual_slide(target, float(body["timestamp_sec"]))
@@ -139,7 +139,7 @@ def api_reproof_transcript(body: dict[str, str]) -> dict[str, Any]:
 @router.post("/api/notes/save")
 def api_save_notes(body: dict[str, str]) -> dict[str, Any]:
     target = Path(body["session_dir"]).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
     notes_file = target / "notes" / "notes.md"
     notes_file.parent.mkdir(parents=True, exist_ok=True)
@@ -306,3 +306,49 @@ def api_save_course_config(body: dict[str, Any]) -> dict[str, Any]:
     cfg_file = course_dir / "config_override.json"
     cfg_file.write_text(json.dumps(override, indent=2, ensure_ascii=False), encoding="utf-8")
     return {"status": "saved", "path": str(cfg_file)}
+
+
+@router.get("/api/course/glossary")
+def api_get_course_glossary(course_dir: str = Query(...)) -> dict[str, Any]:
+    from yanhe_engine.pipeline.asr_cleanup import TermGlossary
+
+    cdir = ctx.assert_in_root(course_dir)
+    gfile = cdir / "glossary.json"
+    terms = TermGlossary.load_course_glossary(gfile)
+    return {"course_dir": str(cdir), "terms": terms}
+
+
+@router.post("/api/course/glossary")
+def api_save_course_glossary(body: dict[str, Any]) -> dict[str, Any]:
+    from yanhe_engine.pipeline.asr_cleanup import TermGlossary
+
+    cdir = ctx.assert_in_root(str(body.get("course_dir", "")))
+    gfile = cdir / "glossary.json"
+    raw_terms = body.get("terms")
+    if not isinstance(raw_terms, dict):
+        raise HTTPException(status_code=400, detail="terms 必须为标准词到误词列表的映射对象")
+    saved = TermGlossary.save_course_glossary(gfile, raw_terms)
+    return {"status": "saved", "course_dir": str(cdir), "terms": saved}
+
+
+@router.post("/api/notes/mindmap")
+def api_session_mindmap(body: dict[str, Any]) -> dict[str, Any]:
+    from yanhe_engine.pipeline.mindmap import build_session_mindmap
+
+    sdir = ctx.assert_in_root(str(body.get("session_dir", "")))
+    notes_md = body.get("notes_markdown")
+    tree = build_session_mindmap(sdir, notes_markdown=str(notes_md) if isinstance(notes_md, str) else None)
+    return {"session_dir": str(sdir), "tree": tree}
+
+
+@router.post("/api/course/mindmap")
+def api_course_mindmap(body: dict[str, Any]) -> dict[str, Any]:
+    from yanhe_engine.pipeline.mindmap import build_course_mindmap
+    from yanhe_engine.pipeline.model_hub import UnifiedModelHub
+
+    cdir = ctx.assert_in_root(str(body.get("course_dir", "")))
+    refresh = bool(body.get("refresh", False))
+    cfg = ctx.config_mgr.load_global()
+    hub = UnifiedModelHub(cfg.llm, ctx.secret_store.get_llm_api_key())
+    tree = build_course_mindmap(cdir, hub=hub, refresh=refresh)
+    return {"course_dir": str(cdir), "tree": tree}

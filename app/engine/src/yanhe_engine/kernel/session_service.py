@@ -12,6 +12,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from yanhe_engine.kernel.jsonio import load_json_or, read_text_flexible
 from yanhe_engine.kernel.runtime import ctx
 from yanhe_engine.kernel.schedule import (
     ScheduleItem,
@@ -40,23 +41,23 @@ def delete_directory_under_root(dir_path: str) -> Path:
 
 def read_session_detail(session_dir: str) -> dict[str, Any]:
     target = Path(session_dir).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access outside download root denied")
     slides_idx = target / "slides" / "slides_index.json"
-    slides_data = json.loads(slides_idx.read_text(encoding="utf-8")) if slides_idx.exists() else {"slides": []}
+    slides_data = load_json_or(slides_idx, {"slides": []}) if slides_idx.exists() else {"slides": []}
     slides_pdf = target / "slides" / "slides.pdf"
     hotwords_file = target / "transcript" / "hotwords.txt"
-    hotwords = hotwords_file.read_text(encoding="utf-8").splitlines() if hotwords_file.exists() else []
+    hotwords = read_text_flexible(hotwords_file).splitlines() if hotwords_file.exists() else []
     cleaned_txt = target / "transcript" / "transcript_cleaned.txt"
     cleaned_json = target / "transcript" / "transcript_cleaned.json"
     transcript_preview = (
-        cleaned_txt.read_text(encoding="utf-8").splitlines()[:120] if cleaned_txt.exists() else []
+        read_text_flexible(cleaned_txt).splitlines()[:120] if cleaned_txt.exists() else []
     )
     transcript_segments = (
-        json.loads(cleaned_json.read_text(encoding="utf-8")) if cleaned_json.exists() else []
+        load_json_or(cleaned_json, []) if cleaned_json.exists() else []
     )
     notes_file = target / "notes" / "notes.md"
-    notes_markdown = notes_file.read_text(encoding="utf-8") if notes_file.exists() else ""
+    notes_markdown = read_text_flexible(notes_file) if notes_file.exists() else ""
     video_file = next((p for p in (target / "media").glob("*.mp4")), None)
     return {
         "session_dir": str(target),
@@ -250,7 +251,7 @@ def reproof_session_transcript(session_dir: str) -> dict[str, Any]:
     from yanhe_engine.pipeline.transcript_polish import render_transcript_text
 
     target = Path(session_dir).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
 
     cleaned_json = target / "transcript" / "transcript_cleaned.json"
@@ -262,11 +263,11 @@ def reproof_session_transcript(session_dir: str) -> dict[str, Any]:
     if not hub.is_ready:
         raise HTTPException(status_code=400, detail="未配置统一大模型 API Key，无法执行 AI 校对")
 
-    segments = json.loads(cleaned_json.read_text(encoding="utf-8"))
+    segments = load_json_or(cleaned_json, [])
     raw_backup = target / "transcript" / "asr_raw.json"
     if raw_backup.exists():
         try:
-            raw_segments = json.loads(raw_backup.read_text(encoding="utf-8"))
+            raw_segments = load_json_or(raw_backup, [])
             if isinstance(raw_segments, list) and raw_segments:
                 segments = raw_segments
         except Exception:
@@ -336,14 +337,14 @@ def ask_session_ai(
     from yanhe_engine.pipeline.model_hub import UnifiedModelHub
 
     target = Path(session_dir).resolve()
-    if not str(target).startswith(str(ctx.store.root)):
+    if not target.is_relative_to(ctx.store.root.resolve()):
         raise HTTPException(status_code=403, detail="Access denied")
     cfg = ctx.config_mgr.load_global()
     hub = UnifiedModelHub(cfg.llm, ctx.secret_store.get_llm_api_key())
     cleaned_json = target / "transcript" / "transcript_cleaned.json"
     slides_idx = target / "slides" / "slides_index.json"
-    segs = json.loads(cleaned_json.read_text(encoding="utf-8")) if cleaned_json.exists() else []
-    slides = json.loads(slides_idx.read_text(encoding="utf-8")).get("slides", []) if slides_idx.exists() else []
+    segs = load_json_or(cleaned_json, []) if cleaned_json.exists() else []
+    slides = load_json_or(slides_idx, {}).get("slides", []) if slides_idx.exists() else []
 
     resolved_img_url = image_data_url.strip()
     if not resolved_img_url and slide_id:
@@ -460,7 +461,7 @@ def extract_ddl_from_session(session_dir: str = "", *, course_name: str = "") ->
     targets: list[Path] = []
     if session_dir.strip():
         target = Path(session_dir).resolve()
-        if not str(target).startswith(str(ctx.store.root)):
+        if not target.is_relative_to(ctx.store.root.resolve()):
             raise HTTPException(status_code=403, detail="Access denied")
         targets.append(target)
     elif course_name.strip():
@@ -469,7 +470,7 @@ def extract_ddl_from_session(session_dir: str = "", *, course_name: str = "") ->
             if str(course.get("course_name", "")).strip() == wanted:
                 for sess in course.get("sessions") or []:
                     spath = Path(str(sess.get("path", ""))).resolve()
-                    if spath.is_dir() and str(spath).startswith(str(ctx.store.root)):
+                    if spath.is_dir() and spath.is_relative_to(ctx.store.root.resolve()):
                         targets.append(spath)
         if not targets:
             raise HTTPException(status_code=404, detail=f"未找到课程《{wanted}》的已归档课次")

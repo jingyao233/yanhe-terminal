@@ -51,7 +51,7 @@ interface OverviewConsoleProps {
   progress: TelemetryEvent | null;
   progressHistory: TelemetryEvent[];
   taskStartedAt: number | null;
-  nowMs: number;
+  engineUrl?: string;
   onOpenSession: (path: string) => void;
 }
 
@@ -102,13 +102,38 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
   progress,
   progressHistory,
   taskStartedAt,
-  nowMs,
+  engineUrl = "http://127.0.0.1:8765",
   onOpenSession,
 }) => {
   const enterTransition = (delay: number) =>
     motionDecor ? { duration: 0.24, delay, ease: SERENE_EASE } : { duration: 0 };
 
   const [optionalImportOpen, setOptionalImportOpen] = useState(false);
+  const [batchPaused, setBatchPaused] = useState(false);
+  const [batchCancelling, setBatchCancelling] = useState(false);
+  const [batchActionErr, setBatchActionErr] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    if (!running) {
+      setBatchPaused(false);
+      setBatchCancelling(false);
+      setBatchActionErr(null);
+      return;
+    }
+    let alive = true;
+    void fetch(`${engineUrl}/api/batch/status`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d && typeof d.paused === "boolean") {
+          setBatchPaused(d.paused);
+          if (typeof d.cancelled === "boolean") setBatchCancelling(d.cancelled);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [running, engineUrl]);
   const hasOptionalImports = Boolean(localSlidesPath.trim() || uploadedTranscript.trim());
   const optionalImportCount = (localSlidesPath.trim() ? 1 : 0) + (uploadedTranscript.trim() ? 1 : 0);
 
@@ -683,15 +708,68 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
           )}
 
           {progress && (
-            <TelemetryProgressPanel
-              progress={progress}
-              history={progressHistory}
-              running={running}
-              taskStartedAt={taskStartedAt}
-              nowMs={nowMs}
-              pipelineOptions={pipelineOptions}
-              sourceMode={sourceMode}
-            />
+            <>
+              <TelemetryProgressPanel
+                progress={progress}
+                history={progressHistory}
+                running={running}
+                taskStartedAt={taskStartedAt}
+                pipelineOptions={pipelineOptions}
+                sourceMode={sourceMode}
+              />
+              {running && (sourceMode === "batch" || (progress.item_total ?? 0) > 1) && (
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 text-xs">
+                  <span className="font-mono-tech text-[11px] text-[var(--rl-muted)]">
+                    QUEUE // 边下载边计算预取队列 {batchPaused ? "（已暂停）" : batchCancelling ? "（正在中止...）" : "（运行中）"}
+                    {batchActionErr ? <span className="ml-2 text-red-500">{batchActionErr}</span> : null}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={batchCancelling}
+                      onClick={async () => {
+                        setBatchActionErr(null);
+                        const ep = batchPaused ? "/api/batch/resume" : "/api/batch/pause";
+                        try {
+                          const r = await fetch(`${engineUrl}${ep}`, { method: "POST" });
+                          if (r.ok) {
+                            setBatchPaused(!batchPaused);
+                          } else {
+                            setBatchActionErr("队列状态切换失败，请重试");
+                          }
+                        } catch {
+                          setBatchActionErr("无法连接引擎，操作未生效");
+                        }
+                      }}
+                      className="border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
+                    >
+                      {batchPaused ? "继续队列" : "暂停队列"}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={batchCancelling}
+                      onClick={async () => {
+                        setBatchActionErr(null);
+                        setBatchCancelling(true);
+                        try {
+                          const r = await fetch(`${engineUrl}/api/batch/cancel`, { method: "POST" });
+                          if (!r.ok) {
+                            setBatchCancelling(false);
+                            setBatchActionErr("取消请求被拒绝，请重试");
+                          }
+                        } catch {
+                          setBatchCancelling(false);
+                          setBatchActionErr("无法连接引擎，取消失败");
+                        }
+                      }}
+                      className="border border-red-500/50 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-50"
+                    >
+                      {batchCancelling ? "正在中止..." : "取消队列"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
         </RhinePanelFrame>
       </motion.div>

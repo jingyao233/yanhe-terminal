@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 import subprocess
+import threading
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
+
+_PROBE_CACHE: dict[tuple[bool, str, str], "GpuStatus"] = {}
+_PROBE_LOCK = threading.Lock()
+
+
+def clear_hardware_probe_cache() -> None:
+    """Clear cached GPU probe results (called after installing/removing CUDA pack)."""
+    with _PROBE_LOCK:
+        _PROBE_CACHE.clear()
 
 
 @dataclass(frozen=True)
@@ -61,8 +71,28 @@ def probe_hardware(
     prefer_gpu: bool = True,
     policy: str = "auto",
     cuda_pack_dir: Path | None = None,
+    *,
+    use_cache: bool = True,
 ) -> GpuStatus:
     """Detect available GPU acceleration (CUDA / DirectML / MPS / CPU)."""
+    cache_key = (bool(prefer_gpu), str(policy), str(cuda_pack_dir.resolve()) if cuda_pack_dir else "")
+    if use_cache:
+        with _PROBE_LOCK:
+            cached = _PROBE_CACHE.get(cache_key)
+            if cached is not None:
+                return cached
+    status = _probe_hardware_uncached(prefer_gpu=prefer_gpu, policy=policy, cuda_pack_dir=cuda_pack_dir)
+    if use_cache:
+        with _PROBE_LOCK:
+            _PROBE_CACHE[cache_key] = status
+    return status
+
+
+def _probe_hardware_uncached(
+    prefer_gpu: bool = True,
+    policy: str = "auto",
+    cuda_pack_dir: Path | None = None,
+) -> GpuStatus:
     torch_cuda = False
     torch_mps = False
     torch_device_name = ""

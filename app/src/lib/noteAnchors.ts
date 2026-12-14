@@ -26,8 +26,9 @@ export function normalizeNoteAnchors(text: string): string {
   return text
     .replace(new RegExp("`(" + time + ")`", "g"), "$1")
     .replace(new RegExp("`(" + slide + ")`", "gi"), "$1")
-    .replace(new RegExp("(" + time + ")(?:\\s*" + time + ")+", "g"), "$1")
-    .replace(new RegExp("(" + slide + ")(?:\\s*" + slide + ")+", "gi"), "$1");
+    // 仅合并完全相同的连续重复锚点，保留相邻的不同页戳或不同时间戳（如 [PPT_12] [PPT_13]）
+    .replace(new RegExp("(" + time + ")(?:\\s*\\1)+", "g"), "$1")
+    .replace(new RegExp("(" + slide + ")(?:\\s*\\1)+", "gi"), "$1");
 }
 
 /** 把一个页锚点的内容拆成「首/尾页码」（`[PPT_96–99]` → 96, 99）。 */

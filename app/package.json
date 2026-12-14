@@ -54,6 +54,8 @@
       "shortcutName": "延河终端",
       "uninstallDisplayName": "延河终端 (Yanhe Terminal)",
       "deleteAppDataOnUninstall": false,
+      "displayLanguageSelector": false,
+      "language": "2052",
       "include": "build/installer.nsh",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",

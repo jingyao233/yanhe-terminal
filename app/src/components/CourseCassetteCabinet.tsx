@@ -19,7 +19,11 @@ interface CourseCassetteCabinetProps {
   setMovingSessionDir: (dir: string | null) => void;
   setMoveTargetCourse: (name: string) => void;
   onOpenSession: (sessionPath: string) => void;
-  onResumeSession: (sessionPath: string, title: string) => void;
+  onResumeSession: (
+    sessionPath: string,
+    title: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => void;
   onMoveSession: (sessionPath: string) => void;
   onDeleteSession: (sessionPath: string, title: string) => void;
   onDeleteCourse: (coursePath: string, courseName: string) => void;
@@ -259,6 +263,19 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [courses, selectedLane, selectedRow, onOpenSession]);
+
+  const coursesSignature = React.useMemo(
+    () =>
+      courses
+        .map(
+          (c: any) =>
+            `${c.course_name ?? c.name ?? ""}:${(c.sessions ?? [])
+              .map((s: any) => `${s.path ?? ""}|${s.meta?.primary_title ?? s.primary_title ?? ""}|${s.has_notes ? 1 : 0}`)
+              .join(",")}`
+        )
+        .join(";"),
+    [courses]
+  );
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -713,6 +730,19 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
       window.removeEventListener("mousemove", onMove);
       window.removeEventListener("mouseup", onUp);
       window.removeEventListener("resize", onResize);
+      scene.traverse((obj: any) => {
+        if (obj.geometry && typeof obj.geometry.dispose === "function") {
+          obj.geometry.dispose();
+        }
+        if (obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (const m of mats) {
+            if (m && typeof m.dispose === "function") {
+              m.dispose();
+            }
+          }
+        }
+      });
       axisGeo.dispose();
       axisMat.dispose();
       createdTextures.forEach((t) => t.dispose());
@@ -721,8 +751,11 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
       composer.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
+      if (dom.parentNode === host) {
+        host.removeChild(dom);
+      }
     };
-  }, [courses, themeId]);
+  }, [coursesSignature, themeId]);
 
   const activeCourse = courses[selectedLane] ?? courses[0];
   const sessions: any[] = activeCourse?.sessions ?? [];
@@ -819,9 +852,18 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                 </div>
               )}
               <div className="flex items-center gap-3 font-mono-tech text-[11px]">
-                <span className={activeSession?.has_notes ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
-                  {activeSession?.has_notes ? "● 已生成 AI 笔记" : "○ 待处理"}
-                </span>
+                {activeSession?.skipped_empty || activeSession?.meta?.skipped_empty ? (
+                  <span
+                    title={activeSession?.skip_reason || activeSession?.meta?.skip_reason || ""}
+                    className="border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-500"
+                  >
+                    ● 空课 · 已跳过
+                  </span>
+                ) : (
+                  <span className={activeSession?.has_notes ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
+                    {activeSession?.has_notes ? "● 已生成 AI 笔记" : "○ 待处理"}
+                  </span>
+                )}
                 {activeSession?.has_media && (
                   <span className="text-[var(--rl-muted)]">· 含本地录播视频</span>
                 )}
@@ -839,12 +881,29 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                     <span className="absolute bottom-0 left-0 h-px w-full bg-[var(--rl-accent)] transition-transform duration-200 group-hover:scale-x-105" />
                   </button>
 
-                  {activeSession.has_media && (
+                  {(activeSession.has_media ||
+                    activeSession.session_id ||
+                    activeSession.meta?.session_id ||
+                    activeSession.has_notes) && (
                     <button
-                      onClick={() => onResumeSession(activeSession.path, primaryTitle)}
-                      className="text-xs font-light text-[var(--rl-accent)] hover:underline"
+                      onClick={() =>
+                        onResumeSession(
+                          activeSession.path,
+                          primaryTitle,
+                          activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                            ? { forceRun: true, mode: "full" }
+                            : { mode: "full" }
+                        )
+                      }
+                      className={`text-xs font-light hover:underline ${
+                        activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                          ? "font-medium text-amber-500"
+                          : "text-[var(--rl-accent)]"
+                      }`}
                     >
-                      {activeSession.has_notes ? "重跑处理" : "断点续跑"}
+                      {activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                        ? "强制识别"
+                        : "重跑流程"}
                     </button>
                   )}
 

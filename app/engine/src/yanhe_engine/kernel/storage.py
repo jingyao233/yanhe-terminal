@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 import zipfile
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -132,7 +134,11 @@ class LocalStore:
         self.root = download_root.resolve()
         self.config_dir = self.root / "_config"
         self.models_dir = self.root / "_models"
+        self._usage_cache: tuple[float, dict[str, int]] | None = None
         self.ensure_base_dirs()
+
+    def invalidate_disk_usage_cache(self) -> None:
+        self._usage_cache = None
 
     def ensure_base_dirs(self) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
@@ -204,12 +210,24 @@ class LocalStore:
                     if not sess_dir.is_dir():
                         continue
                     meta, meta_error = _read_json_dict(sess_dir / "meta.json")
+                    processed_at = str(meta.get("processed_at") or "").strip()
+                    if not processed_at:
+                        probe = (sess_dir / "notes" / "notes.md") if (sess_dir / "notes" / "notes.md").exists() else (sess_dir / "slides" / "slides_index.json")
+                        if probe.exists():
+                            try:
+                                processed_at = datetime.fromtimestamp(probe.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+                            except OSError:
+                                processed_at = ""
                     sessions.append(
                         {
                             "label": sess_dir.name,
                             "path": str(sess_dir),
                             "meta": meta,
                             "meta_error": meta_error,
+                            "processed_at": processed_at,
+                            "skipped_empty": bool(meta.get("skipped_empty", False)),
+                            "skip_reason": str(meta.get("skip_reason") or ""),
+                            "session_id": str(meta.get("session_id") or ""),
                             "has_media": any((sess_dir / "media").glob("*.mp4")) if (sess_dir / "media").exists() else False,
                             "has_notes": (sess_dir / "notes" / "notes.md").exists(),
                         }
@@ -225,6 +243,7 @@ class LocalStore:
                     )
                 else:
                     sessions.sort(key=lambda s: _session_chronological_key(s["label"], s.get("meta")))
+                latest_processed = max((str(s.get("processed_at") or "") for s in sessions), default="")
                 results.append(
                     {
                         "semester": sem_dir.name,
@@ -232,18 +251,38 @@ class LocalStore:
                         "path": str(course_dir),
                         "meta": course_meta,
                         "meta_error": course_meta_error,
+                        "latest_processed_at": latest_processed,
                         "sessions": sessions,
                     }
                 )
         course_order = self.load_course_order()
         if course_order:
             c_map = {key: idx for idx, key in enumerate(course_order)}
+            # 先按最近识别时间倒序排好，再把未固定顺序的新课程置顶，其余按自定义顺序稳定排列
             results.sort(
                 key=lambda c: (
-                    c_map.get(f"{c['semester']}/{c['course_name']}", 10**6),
+                    1 if c.get("latest_processed_at") else 0,
+                    str(c.get("latest_processed_at") or ""),
                     c["semester"],
                     c["course_name"],
+                ),
+                reverse=True,
+            )
+            results.sort(
+                key=lambda c: (
+                    0 if f"{c['semester']}/{c['course_name']}" not in c_map else 1,
+                    c_map.get(f"{c['semester']}/{c['course_name']}", 0),
                 )
+            )
+        else:
+            results.sort(
+                key=lambda c: (
+                    1 if c.get("latest_processed_at") else 0,
+                    str(c.get("latest_processed_at") or ""),
+                    c["semester"],
+                    c["course_name"],
+                ),
+                reverse=True,
             )
         return results
 
@@ -257,7 +296,9 @@ class LocalStore:
                 rel = item.relative_to(self.root)
                 if not include_media and "media" in rel.parts:
                     continue
-                if "_models" in rel.parts:
+                if "_models" in rel.parts or "_runtime" in rel.parts:
+                    continue
+                if item.name in {"secrets.enc", ".device.key", ".device.key.dpapi"}:
                     continue
                 zf.write(item, arcname=str(rel))
         return dest_zip
@@ -267,28 +308,109 @@ class LocalStore:
         with zipfile.ZipFile(src_zip, "r") as zf:
             for member in zf.infolist():
                 target = (self.root / member.filename).resolve()
-                if not str(target).startswith(str(self.root)):
+                if not target.is_relative_to(self.root.resolve()):
                     raise ValueError(f"Unsafe archive entry: {member.filename}")
             zf.extractall(self.root)
         self.ensure_base_dirs()
+        self.invalidate_disk_usage_cache()
 
-    def disk_usage_bytes(self) -> dict[str, int]:
-        """Report disk usage broken down by config, models, and courses."""
+    def disk_usage_bytes(self, *, ttl_sec: float = 15.0) -> dict[str, int]:
+        """Report disk usage broken down by config, models, and courses (excluding _runtime)."""
+        now = time.monotonic()
+        if self._usage_cache is not None and (now - self._usage_cache[0]) < ttl_sec:
+            return dict(self._usage_cache[1])
         totals = {"config": 0, "models": 0, "courses": 0}
-        for item in self.root.rglob("*"):
-            if not item.is_file():
-                continue
-            size = item.stat().st_size
-            rel = item.relative_to(self.root)
-            top = rel.parts[0] if rel.parts else ""
-            if top == "_config":
-                totals["config"] += size
-            elif top == "_models":
-                totals["models"] += size
-            else:
-                totals["courses"] += size
+        if self.root.exists():
+            for item in self.root.rglob("*"):
+                if not item.is_file():
+                    continue
+                rel = item.relative_to(self.root)
+                top = rel.parts[0] if rel.parts else ""
+                if top == "_runtime":
+                    continue
+                size = item.stat().st_size
+                if top == "_config":
+                    totals["config"] += size
+                elif top == "_models":
+                    totals["models"] += size
+                else:
+                    totals["courses"] += size
         totals["total"] = totals["config"] + totals["models"] + totals["courses"]
+        self._usage_cache = (now, dict(totals))
         return totals
+
+    def _collect_junk_targets(self) -> list[tuple[Path, str, int]]:
+        """Identify safe-to-delete temporary caches, leftover audio/meta, and trash runtime packs."""
+        targets: list[tuple[Path, str, int]] = []
+        if not self.root.exists():
+            return targets
+        runtime_dir = self.root / "_runtime"
+        if runtime_dir.is_dir():
+            for child in runtime_dir.iterdir():
+                if child.is_dir() and child.name.startswith("cuda12.trash-"):
+                    sz = sum(f.stat().st_size for f in child.rglob("*") if f.is_file())
+                    targets.append((child, "runtime_trash", sz))
+                elif child.is_file() and (child.name.startswith("gpu-pack") and child.suffix in {".zip", ".tmp"}):
+                    targets.append((child, "gpu_pack_archive", child.stat().st_size))
+        for sem_dir in self.root.iterdir():
+            if not sem_dir.is_dir() or sem_dir.name.startswith("_"):
+                continue
+            for course_dir in sem_dir.iterdir():
+                if not course_dir.is_dir():
+                    continue
+                for sess_dir in course_dir.iterdir():
+                    if not sess_dir.is_dir():
+                        continue
+                    media_dir = sess_dir / "media"
+                    if media_dir.is_dir():
+                        for f in media_dir.iterdir():
+                            if not f.is_file():
+                                continue
+                            if f.name in {"audio.aac", "session_meta.json"} or f.suffix in {".m4a", ".part", ".tmp"}:
+                                targets.append((f, "media_residual", f.stat().st_size))
+                    cache_dir = sess_dir / "cache"
+                    if cache_dir.is_dir():
+                        for name in ("audio_16k.wav", "slides_ckpt.json"):
+                            p = cache_dir / name
+                            if p.is_file():
+                                targets.append((p, "session_cache", p.stat().st_size))
+        return targets
+
+    def scan_junk_files(self) -> dict[str, Any]:
+        targets = self._collect_junk_targets()
+        by_kind: dict[str, int] = {}
+        total_bytes = 0
+        for _p, kind, sz in targets:
+            total_bytes += sz
+            by_kind[kind] = by_kind.get(kind, 0) + sz
+        return {
+            "count": len(targets),
+            "total_bytes": total_bytes,
+            "total_mb": round(total_bytes / (1024 * 1024), 2),
+            "by_kind": by_kind,
+            "items": [{"path": str(p), "kind": k, "bytes": s} for p, k, s in targets[:100]],
+        }
+
+    def clean_junk_files(self) -> dict[str, Any]:
+        targets = self._collect_junk_targets()
+        removed = 0
+        freed_bytes = 0
+        for p, _kind, sz in targets:
+            try:
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=False)
+                elif p.exists():
+                    p.unlink(missing_ok=True)
+                removed += 1
+                freed_bytes += sz
+            except Exception:
+                continue
+        self.invalidate_disk_usage_cache()
+        return {
+            "removed_count": removed,
+            "freed_bytes": freed_bytes,
+            "freed_mb": round(freed_bytes / (1024 * 1024), 2),
+        }
 
     def clear_session_cache(self, session_dir: Path) -> None:
         cache_dir = session_dir / "cache"

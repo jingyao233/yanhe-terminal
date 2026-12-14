@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import type { PipelineStepOptions, SourceMode } from "../store/useStudioStore";
 
 export interface TelemetryEvent {
@@ -21,7 +21,6 @@ interface TelemetryProgressPanelProps {
   history: TelemetryEvent[];
   running: boolean;
   taskStartedAt: number | null;
-  nowMs: number;
   pipelineOptions?: PipelineStepOptions;
   sourceMode?: SourceMode;
 }
@@ -65,10 +64,16 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
   history,
   running,
   taskStartedAt,
-  nowMs,
   pipelineOptions,
   sourceMode,
 }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    if (!running) return;
+    setNowMs(Date.now());
+    const timer = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [running]);
   const visibleSteps = PIPELINE_STEPS.filter((step) => {
     if (!pipelineOptions) return true;
     if (step.id === "slides") return pipelineOptions.extractSlides;

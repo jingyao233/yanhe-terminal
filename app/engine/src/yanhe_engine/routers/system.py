@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from yanhe_engine.hardware.gpu import probe_hardware
+from yanhe_engine.hardware.gpu import clear_hardware_probe_cache, probe_hardware
 from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.diagnostics import (
@@ -67,6 +67,16 @@ def health() -> dict[str, Any]:
 def update_storage_root(body: dict[str, str]) -> dict[str, Any]:
     root = ctx.switch_storage_root(body.get("storage_root", ""))
     return {"status": "updated", "download_root": str(root)}
+
+
+@router.get("/api/storage/junk-scan")
+def api_scan_junk_files() -> dict[str, Any]:
+    return ctx.store.scan_junk_files()
+
+
+@router.post("/api/storage/junk-clean")
+def api_clean_junk_files() -> dict[str, Any]:
+    return ctx.store.clean_junk_files()
 
 
 @router.get("/api/config")
@@ -162,6 +172,7 @@ def install_gpu_pack(req: GpuInstallRequest) -> dict[str, Any]:
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"安装加速包失败：{exc}") from exc
     clear_whisper_cache()
+    clear_hardware_probe_cache()
     result["asr_device"] = "cuda" if result.get("status") == "installed" else "cpu"
     return result
 
@@ -173,6 +184,7 @@ def remove_gpu_pack() -> dict[str, Any]:
 
     result = gpu_pack.uninstall(ctx.store.root)
     clear_whisper_cache()
+    clear_hardware_probe_cache()
     result["asr_device"] = "cpu"
     return result
 

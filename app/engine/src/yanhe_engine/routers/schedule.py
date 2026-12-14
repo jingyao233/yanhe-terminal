@@ -69,8 +69,24 @@ def api_sync_yanhe_schedule(body: dict[str, Any] | None = None) -> dict[str, Any
     tok = ((body or {}).get("token") or "").strip() or ctx.secret_store.get_yanhe_token()
     if not tok:
         raise HTTPException(status_code=400, detail="尚未配置延河课堂 auth.token，请先在「系统设置」保存")
+    raw_cids = (body or {}).get("course_ids")
+    course_ids: list[str] = [str(c).strip() for c in raw_cids if str(c).strip()] if isinstance(raw_cids, list) else []
+    if not course_ids:
+        seen_cids: set[str] = set()
+        for course in ctx.store.list_courses():
+            cmeta = course.get("meta") or {}
+            cid = str(cmeta.get("course_id") or cmeta.get("yanhe_course_id") or "").strip()
+            if cid and cid not in seen_cids:
+                seen_cids.add(cid)
+                course_ids.append(cid)
+            for sess in course.get("sessions") or []:
+                smeta = sess.get("meta") or {}
+                scid = str(smeta.get("course_id") or "").strip()
+                if scid and scid not in seen_cids:
+                    seen_cids.add(scid)
+                    course_ids.append(scid)
     try:
-        entries = fetch_yanhe_my_schedule(tok)
+        entries = fetch_yanhe_my_schedule(tok, course_ids=course_ids)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"延河课堂课表同步失败: {exc}") from exc
 

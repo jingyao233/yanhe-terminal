@@ -98,7 +98,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   useEffect(() => {
     setLightboxIndex(null);
     setSlideImgVer((v) => v + 1);
-  }, [sessionDetail]);
+  }, [sessionDetail.session_dir]);
 
   useEffect(() => {
     if (lightboxIndex === null) return;
@@ -138,7 +138,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
 
   useEffect(() => {
     if (syncPulse <= 0 || !linkedSlideIndex) return;
-    ignoreScrollUntilRef.current = Date.now() + 500;
+    ignoreScrollUntilRef.current = Date.now() + 1400;
     scrollSlideIntoPanel(linkedSlideIndex - 1);
   }, [syncPulse, linkedSlideIndex]);
 
@@ -172,7 +172,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
     if (targetIdx < 0) {
       targetIdx = Math.min(slides.length - 1, Math.max(0, Math.round(scrollSyncTarget.ratio * (slides.length - 1))));
     }
-    ignoreScrollUntilRef.current = Date.now() + 900;
+    ignoreScrollUntilRef.current = Date.now() + 1400;
     scrollSlideIntoPanel(targetIdx);
   }, [syncScroll, scrollSyncTarget, sessionDetail.slides]);
 

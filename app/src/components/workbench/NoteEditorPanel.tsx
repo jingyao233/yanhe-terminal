@@ -7,6 +7,7 @@ import { TechTooltip } from "../TechTooltip";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
 
 interface NoteEditorPanelProps {
+  sessionKey?: string;
   notesDraft: string;
   setNotesDraft: React.Dispatch<React.SetStateAction<string>>;
   richNotesEnabled: boolean;
@@ -30,6 +31,7 @@ interface NoteEditorPanelProps {
 }
 
 export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
+  sessionKey,
   notesDraft,
   setNotesDraft,
   richNotesEnabled,
@@ -67,6 +69,10 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     }
     return out;
   }, [notesDraft]);
+
+  useEffect(() => {
+    setUndoStack([]);
+  }, [sessionKey]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -160,28 +166,33 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     if (!container) return;
 
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-    ignoreScrollUntilRef.current = Date.now() + 900;
+    ignoreScrollUntilRef.current = Date.now() + 1400;
     const buttons = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button[data-seek-sec], button[data-seek-slide]")
     );
     let bestBtn: HTMLButtonElement | null = null;
     let bestScore = Infinity;
 
-    for (const btn of buttons) {
-      const secAttr = btn.getAttribute("data-seek-sec");
-      if (secAttr !== null && scrollSyncTarget.timeSec > 0) {
+    // 回看段落优先按真实时间戳定位，避免同页编号压倒时间戳把笔记拉回首次出现位置
+    if (scrollSyncTarget.timeSec > 0) {
+      for (const btn of buttons) {
+        const secAttr = btn.getAttribute("data-seek-sec");
+        if (secAttr === null) continue;
         const sec = Number(secAttr);
         const diff = Math.abs(sec - scrollSyncTarget.timeSec);
-        if (Number.isFinite(sec) && diff < bestScore && diff <= 90) {
+        if (Number.isFinite(sec) && diff < bestScore && diff <= 150) {
           bestScore = diff;
           bestBtn = btn;
         }
       }
-      const slAttr = btn.getAttribute("data-seek-slide");
-      if (slAttr !== null && scrollSyncTarget.slideIndex) {
+    }
+    if (!bestBtn && scrollSyncTarget.slideIndex) {
+      for (const btn of buttons) {
+        const slAttr = btn.getAttribute("data-seek-slide");
+        if (slAttr === null) continue;
         const slIdx = Number(slAttr);
-        const diff = Math.abs(slIdx - scrollSyncTarget.slideIndex) * 25;
-        if (Number.isFinite(slIdx) && diff < bestScore && Math.abs(slIdx - scrollSyncTarget.slideIndex) <= 2) {
+        const diff = Math.abs(slIdx - scrollSyncTarget.slideIndex);
+        if (Number.isFinite(slIdx) && diff < bestScore && diff <= 2) {
           bestScore = diff;
           bestBtn = btn;
         }

@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import SessionPaths
 from yanhe_engine.pipeline.ppt_filter import clean_ppt_ocr_text, extract_slide_terms
 
@@ -24,7 +25,7 @@ def resolve_course_name(session_root: Path) -> str:
     meta = session_root / "meta.json"
     if meta.exists():
         try:
-            name = str(json.loads(meta.read_text(encoding="utf-8")).get("course_name", "")).strip()
+            name = str(load_json_or(meta, {}).get("course_name", "")).strip()
             if name:
                 return name
         except Exception:
@@ -37,7 +38,7 @@ def build_slide_context(slides_index_path: Path, *, max_blocks: int = 400) -> li
     if not slides_index_path.exists():
         return []
     try:
-        data = json.loads(slides_index_path.read_text(encoding="utf-8"))
+        data = load_json_or(slides_index_path, {})
     except Exception:
         return []
 

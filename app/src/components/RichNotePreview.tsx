@@ -9,6 +9,65 @@ import {
 
 let mermaidInitialized = false;
 
+/**
+ * 清洗大模型生成的 Mermaid 流程图语法，防止节点/连线中的括号、冒号、引号导致渲染崩溃。
+ */
+export function sanitizeMermaidCode(raw: string): string {
+  const normalized = (raw || "")
+    .replace(/\r\n/g, "\n")
+    .replace(/[—－]>/g, "-->")
+    .trim();
+  if (!normalized) return normalized;
+
+  const isFlowchart = /^(?:flowchart|graph)\b/im.test(normalized);
+  if (!isFlowchart) return normalized;
+
+  const quoteInner = (text: string): string => {
+    const trimmed = text.trim();
+    if (
+      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+      (trimmed.startsWith("'") && trimmed.endsWith("'"))
+    ) {
+      return trimmed;
+    }
+    if (!/[()\[\]{}:;"'<>]/.test(trimmed)) {
+      return trimmed;
+    }
+    const safe = trimmed.replace(/"/g, "#quot;");
+    return `"${safe}"`;
+  };
+
+  return normalized
+    .split("\n")
+    .map((line) => {
+      const stripped = line.trim();
+      if (
+        !stripped ||
+        stripped.startsWith("%%") ||
+        /^(?:flowchart|graph|subgraph|end|classDef|class|style|linkStyle|click)\b/i.test(stripped)
+      ) {
+        return line;
+      }
+      // 1. 先处理连线标签 -->|label|
+      let out = line.replace(/(\-\->|\-\.\->|==>|\-\-\-)\|([^|\n]+)\|/g, (_m, arrow: string, lbl: string) => {
+        return `${arrow}|${quoteInner(lbl)}|`;
+      });
+      // 2. 处理常见节点形状：id[label] / id(label) / id{label}（单次扫描，避免二次匹配已包引号内部的括号）
+      out = out.replace(
+        /(\b[A-Za-z0-9_]+)(\[[^\]\n]+\]|\([^)\n]+\)|\{[^}\n]+\})/g,
+        (full, id: string, bracketed: string) => {
+          const openCh = bracketed[0];
+          const closeCh = bracketed[bracketed.length - 1];
+          const lbl = bracketed.slice(1, -1);
+          if (lbl.startsWith(openCh) || lbl.startsWith('"')) return full;
+          return `${id}${openCh}${quoteInner(lbl)}${closeCh}`;
+        }
+      );
+      return out;
+    })
+    .join("\n");
+}
+
 const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
   const [svg, setSvg] = useState<string>("");
   const [err, setErr] = useState<string>("");
@@ -23,8 +82,9 @@ const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
           mermaidInitialized = true;
         }
         const id = `mmd_${Math.random().toString(36).slice(2, 9)}`;
+        const safeCode = sanitizeMermaidCode(code);
         mermaid
-          .render(id, code.trim())
+          .render(id, safeCode)
           .then((res) => {
             if (alive) {
               setSvg(res.svg);
@@ -447,11 +507,16 @@ function renderInlineMathAndText(text: string): string {
       (whole) => {
         const { head, tail, isRange } = parseSlideAnchor(whole);
         if (!head) return whole;
-        const label = isRange ? `#P${head}–${tail}` : `#P${head}`;
-        const title = isRange
-          ? `定位 PPT 第 ${head}–${tail} 页（跳到第 ${head} 页）`
-          : `定位 PPT 第 ${head} 页`;
-        return `<button type="button" title="${title}" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">${label}</button>`;
+        if (!isRange || tail === head) {
+          return `<button type="button" title="定位 PPT 第 ${head} 页" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>`;
+        }
+        return (
+          `<span class="ml-0.5 inline-flex items-center font-mono-tech text-[11px] tabular-nums">` +
+          `<button type="button" title="定位范围首页：PPT 第 ${head} 页" data-seek-slide="${head}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>` +
+          `<span class="text-[var(--rl-muted)] opacity-45">–</span>` +
+          `<button type="button" title="定位范围末页：PPT 第 ${tail} 页" data-seek-slide="${tail}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${tail}</button>` +
+          `</span>`
+        );
       }
     );
 
@@ -466,7 +531,7 @@ export const RichNotePreview: React.FC<{
   onDeleteBlock?: (rawBlock: string) => void;
 }> = ({ markdown, onSeekTimestamp, onSeekSlide, onEditBlock, onDeleteBlock }) => {
   const segments = markdown.split(
-    /(```(?:mermaid|3d|threejs|echarts|interactive|[\w-]*)\n[\s\S]*?```|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g
+    /(```(?:mermaid|3d|threejs|echarts|interactive|[\w-]*)\r?\n[\s\S]*?```|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g
   );
 
   const wrapEditableBlock = (key: React.Key, rawBlock: string, child: React.ReactNode) => {
@@ -518,16 +583,16 @@ export const RichNotePreview: React.FC<{
       {segments.map((seg, idx) => {
         if (!seg.trim()) return null;
         if (seg.startsWith("```mermaid")) {
-          return wrapEditableBlock(idx, seg, <MermaidBlock code={seg.replace(/^```mermaid\n?/, "").replace(/```$/, "")} />);
+          return wrapEditableBlock(idx, seg, <MermaidBlock code={seg.replace(/^```mermaid\r?\n?/, "").replace(/```$/, "")} />);
         }
         if (seg.startsWith("```echarts")) {
-          return wrapEditableBlock(idx, seg, <EChartsBlock optionRaw={seg.replace(/^```echarts\n?/, "").replace(/```$/, "")} />);
+          return wrapEditableBlock(idx, seg, <EChartsBlock optionRaw={seg.replace(/^```echarts\r?\n?/, "").replace(/```$/, "")} />);
         }
         if (seg.startsWith("```interactive")) {
-          return wrapEditableBlock(idx, seg, <InteractiveAnimBlock specRaw={seg.replace(/^```interactive\n?/, "").replace(/```$/, "")} />);
+          return wrapEditableBlock(idx, seg, <InteractiveAnimBlock specRaw={seg.replace(/^```interactive\r?\n?/, "").replace(/```$/, "")} />);
         }
         if (seg.startsWith("```3d") || seg.startsWith("```threejs")) {
-          return wrapEditableBlock(idx, seg, <ThreeSceneBlock specRaw={seg.replace(/^```(?:3d|threejs)\n?/, "").replace(/```$/, "")} />);
+          return wrapEditableBlock(idx, seg, <ThreeSceneBlock specRaw={seg.replace(/^```(?:3d|threejs)\r?\n?/, "").replace(/```$/, "")} />);
         }
         if ((seg.startsWith("$$") && seg.endsWith("$$")) || (seg.startsWith("\\[") && seg.endsWith("\\]"))) {
           const tex = seg.slice(2, -2).trim();

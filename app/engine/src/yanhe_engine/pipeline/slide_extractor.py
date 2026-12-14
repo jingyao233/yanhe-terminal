@@ -16,14 +16,17 @@ import numpy as np
 from yanhe_engine.hardware.gpu import probe_hardware
 from yanhe_engine.kernel.cache import StageCache
 from yanhe_engine.kernel.config import AppConfig
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import SessionPaths
 from yanhe_engine.pipeline.ppt_filter import (
     CanonicalSlide,
     GlobalSlideDeduplicator,
     SlideSegment,
+    _has_windows_taskbar,
     compute_color_entropy,
     crop_black_borders,
     evaluate_frame_is_ppt,
+    has_taskbar_non_ppt_evidence,
     is_visually_non_ppt,
     normalize_ocr_tokens,
 )
@@ -38,8 +41,8 @@ _MAX_IN_FLIGHT_FRAMES = 6
 _PAGE_DRIFT_SIZE = (640, 360)
 _PAGE_DRIFT_THRESHOLD = 2.0
 _PAGE_DRIFT_STABLE_FRAMES = 2
-_MAX_REFRESH_PER_SLIDE = 3
-_MAX_REFRESH_PER_SESSION = 40
+_MAX_REFRESH_PER_SLIDE = 5
+_OCR_MAX_INPUT_WIDTH = 1440
 _MIN_REFRESH_INTERVAL_SEC = 2.0
 
 
@@ -76,9 +79,9 @@ class OcrEngineWrapper:
 
     def extract_text(self, bgr: np.ndarray) -> str:
         ocr_input = bgr
-        if bgr is not None and bgr.size > 0 and bgr.shape[1] > 960:
-            new_h = max(2, int(round(bgr.shape[0] * (960.0 / bgr.shape[1]))))
-            ocr_input = cv2.resize(bgr, (960, new_h), interpolation=cv2.INTER_AREA)
+        if bgr is not None and bgr.size > 0 and bgr.shape[1] > _OCR_MAX_INPUT_WIDTH:
+            new_h = max(2, int(round(bgr.shape[0] * (_OCR_MAX_INPUT_WIDTH / bgr.shape[1]))))
+            ocr_input = cv2.resize(bgr, (_OCR_MAX_INPUT_WIDTH, new_h), interpolation=cv2.INTER_AREA)
         with self._lock:
             self._ensure_loaded()
             res, _ = self._ocr(ocr_input)
@@ -192,12 +195,7 @@ def _merge_and_export_video_clips(
         en = min(duration_sec, float(sp["end_sec"])) if duration_sec > 0 else float(sp["end_sec"])
         if en <= st:
             continue
-        same_slide = (
-            bool(merged)
-            and sp.get("after_slide_id") is not None
-            and sp.get("after_slide_id") == merged[-1].get("after_slide_id")
-        )
-        if merged and (same_slide or st - merged[-1]["end_sec"] <= 3.0):
+        if merged and (st - merged[-1]["end_sec"] <= 4.0):
             merged[-1]["end_sec"] = max(merged[-1]["end_sec"], en)
         else:
             merged.append(
@@ -316,7 +314,7 @@ def extract_slides_stage(
 
     if cache.is_valid("slides", slide_fp, [slides_index_path, slides_ocr_path]):
         cache_hit_slides = True
-        saved = json.loads(slides_index_path.read_text(encoding="utf-8"))
+        saved = load_json_or(slides_index_path, {"slides": []})
         unique_slides = len(saved.get("slides", []))
         all_ocr_texts = [s.get("ocr_text", "") for s in saved.get("slides", [])]
         emit("slides", 70.0, f"命中阶段缓存，复用 {unique_slides} 页去重 PPT", cache_hit=True)
@@ -354,7 +352,7 @@ def extract_slides_stage(
     restored = False
     if ckpt_path.exists():
         try:
-            ckpt = json.loads(ckpt_path.read_text(encoding="utf-8"))
+            ckpt = load_json_or(ckpt_path, {})
             if ckpt.get("fingerprint") == slide_fp and float(ckpt.get("last_sec", 0.0)) > 0:
                 resume_sec = float(ckpt["last_sec"])
                 non_ppt_filtered = int(ckpt.get("non_ppt_filtered", 0))
@@ -404,6 +402,7 @@ def extract_slides_stage(
         f"视频流就绪（总长 {max(0, int(duration_sec // 60))} 分钟），开始扫描 PPT 帧...",
     )
 
+    max_session_refresh = max(60, int(duration_sec / 45.0)) if duration_sec > 0 else 120
     sample_interval = 1.0 / max(0.2, cfg.slides.sample_fps)
     # Each entry: [obs_start, obs_end, clean_frame, future]
     pending_futures: deque[list[Any]] = deque()
@@ -441,12 +440,19 @@ def extract_slides_stage(
         entry = pending_futures.popleft()
         obs_start, obs_end, clean_frame, fut = entry[0], entry[1], entry[2], entry[3]
         refresh_target: CanonicalSlide | None = entry[4] if len(entry) > 4 else None
+        has_taskbar: bool | None = entry[5] if len(entry) > 5 else None
         ocr_text = fut.result()
         eval_res = evaluate_frame_is_ppt(
             clean_frame,
             ocr_text,
             enable_filter=cfg.slides.non_ppt_filter_enabled,
         )
+        if (
+            cfg.slides.non_ppt_filter_enabled
+            and eval_res.is_ppt
+            and has_taskbar_non_ppt_evidence(bool(has_taskbar), ocr_text)
+        ):
+            eval_res = type(eval_res)(False, "windows_taskbar_detected", 0.2, eval_res.phash, eval_res.normalized_text)
         if refresh_target is not None:
             # 这一帧是“同一页动画播完后的补拍”：只在明显更完整时替换文字与截图。
             if eval_res.is_ppt and dedup.refresh_slide_text(
@@ -547,14 +553,14 @@ def extract_slides_stage(
                     if last_submitted_thumb is not None and last_submitted_dhash is not None:
                         reg_diff = cv2.mean(cv2.absdiff(gray_small, last_submitted_thumb))[0]
                         reg_dhash_dist = (cur_dhash ^ last_submitted_dhash).bit_count()
-                        if reg_diff < 3.5 or reg_dhash_dist <= 4:
+                        if reg_diff < 2.2 and reg_dhash_dist <= 3:
                             # 跟上次提交的画面基本一致 —— 那才有资格是“同一页动画又多了内容”。
                             # 先判换页再判补拍，否则真换页会被误判成同页补拍（整页内容被覆盖）。
                             if (
                                 page_settled_fine is not None
                                 and page_settled_fine.shape == cur_fine.shape
                                 and slide_refresh_count < _MAX_REFRESH_PER_SLIDE
-                                and session_refresh_count < _MAX_REFRESH_PER_SESSION
+                                and session_refresh_count < max_session_refresh
                                 and cur_sec - last_refresh_sec >= _MIN_REFRESH_INTERVAL_SEC
                             ):
                                 drift = float(cv2.mean(cv2.absdiff(cur_fine, page_settled_fine))[0])
@@ -564,10 +570,14 @@ def extract_slides_stage(
                                     # 保证 last_valid_slide 就是当前这一页（否则它还停在几页之前）。
                                     while pending_futures:
                                         _drain_oldest()
+                                    raw_taskbar = _has_windows_taskbar(frame)
                                     refresh_frame = crop_black_borders(frame)
                                     if last_valid_slide is not None and not (
                                         cfg.slides.non_ppt_filter_enabled
-                                        and is_visually_non_ppt(refresh_frame)[0]
+                                        and (
+                                            is_visually_non_ppt(refresh_frame)[0]
+                                            or (raw_taskbar and is_visually_non_ppt(frame)[0])
+                                        )
                                     ):
                                         fut_refresh: Future[str] = ocr_pool.submit(
                                             _run_ocr_task, refresh_frame, cfg.hardware.prefer_gpu
@@ -579,6 +589,7 @@ def extract_slides_stage(
                                                 refresh_frame,
                                                 fut_refresh,
                                                 last_valid_slide,
+                                                raw_taskbar,
                                             ]
                                         )
                                         slide_refresh_count += 1
@@ -604,9 +615,26 @@ def extract_slides_stage(
                         should_submit_ocr = True
 
             if should_submit_ocr:
+                if (
+                    dynamic_motion_start is not None
+                    and last_motion_sec is not None
+                    and last_motion_sec - dynamic_motion_start >= 4.0
+                ):
+                    detected_video_spans.append(
+                        {
+                            "start_sec": dynamic_motion_start,
+                            "end_sec": last_motion_sec,
+                            "after_slide_id": last_valid_slide.slide_id if last_valid_slide else None,
+                        }
+                    )
+                dynamic_motion_start = None
+                last_motion_sec = None
+                raw_taskbar = _has_windows_taskbar(frame)
                 clean_frame = crop_black_borders(frame)
                 if cfg.slides.non_ppt_filter_enabled:
                     vis_bad, _ = is_visually_non_ppt(clean_frame)
+                    if not vis_bad and raw_taskbar:
+                        vis_bad, _ = is_visually_non_ppt(frame)
                     if vis_bad:
                         non_ppt_filtered += 1
                         pending_change_sec = None
@@ -615,24 +643,19 @@ def extract_slides_stage(
                 obs_start = pending_change_sec if pending_change_sec is not None else cur_sec
                 obs_end = cur_sec + sample_interval
 
-                # Pre-OCR visual dedup: check known slides immediately so revisits skip OCR even when queue is busy.
-                if dedup.slides and cfg.slides.dedup_revisit_enabled:
+                # Pre-OCR visual dedup: 仅当画面与“当前正在讲的上一页”极度一致(phash<=1)时跳过 OCR，
+                # 回看其它历史页一律送 OCR 后交给 GlobalSlideDeduplicator 做文字+指纹双校验，杜绝假回看。
+                if last_valid_slide is not None and cfg.slides.dedup_revisit_enabled:
                     import imagehash
                     from PIL import Image as _PilImg
 
                     quick_hash = imagehash.phash(_PilImg.fromarray(cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)))
-                    matched_slide = next(
-                        (sl for sl in dedup.slides if (quick_hash - imagehash.hex_to_hash(sl.phash)) <= 4),
-                        None,
-                    )
-                    if matched_slide is not None:
+                    if (quick_hash - imagehash.hex_to_hash(last_valid_slide.phash)) <= 1:
+                        matched_slide = last_valid_slide
                         if matched_slide.segments and abs(matched_slide.segments[-1].end_sec - obs_start) <= 2.5:
                             matched_slide.segments[-1].end_sec = max(matched_slide.segments[-1].end_sec, obs_end)
                         else:
                             matched_slide.segments.append(SlideSegment(start_sec=obs_start, end_sec=obs_end))
-                        if last_valid_slide is not None and last_valid_slide.slide_id != matched_slide.slide_id:
-                            revisit_merged += 1
-                        last_valid_slide = matched_slide
                         last_submitted_thumb = gray_small
                         last_submitted_dhash = cur_dhash
                         pending_change_sec = None
@@ -643,7 +666,7 @@ def extract_slides_stage(
                         continue
 
                 fut: Future[str] = ocr_pool.submit(_run_ocr_task, clean_frame, cfg.hardware.prefer_gpu)
-                pending_futures.append([obs_start, obs_end, clean_frame, fut])
+                pending_futures.append([obs_start, obs_end, clean_frame, fut, None, raw_taskbar])
                 last_submitted_thumb = gray_small
                 last_submitted_dhash = cur_dhash
                 pending_change_sec = None
@@ -674,11 +697,15 @@ def extract_slides_stage(
 
         # Flush trailing pending slide if lecture ended while a slide was still stabilizing
         if pending_change_sec is not None and last_pending_frame is not None:
+            tail_taskbar = _has_windows_taskbar(last_pending_frame)
             tail_clean = crop_black_borders(last_pending_frame)
-            vis_bad = cfg.slides.non_ppt_filter_enabled and is_visually_non_ppt(tail_clean)[0]
+            vis_bad = cfg.slides.non_ppt_filter_enabled and (
+                is_visually_non_ppt(tail_clean)[0]
+                or (tail_taskbar and is_visually_non_ppt(last_pending_frame)[0])
+            )
             if not vis_bad:
                 fut_tail: Future[str] = ocr_pool.submit(_run_ocr_task, tail_clean, cfg.hardware.prefer_gpu)
-                pending_futures.append([pending_change_sec, last_pending_sec + sample_interval, tail_clean, fut_tail])
+                pending_futures.append([pending_change_sec, last_pending_sec + sample_interval, tail_clean, fut_tail, None, tail_taskbar])
 
         while pending_futures:
             _drain_oldest()

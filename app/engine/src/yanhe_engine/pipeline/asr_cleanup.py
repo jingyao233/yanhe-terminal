@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+
+from yanhe_engine.kernel.jsonio import load_json_or
 import re
 from pathlib import Path
 from typing import Any
@@ -61,22 +63,20 @@ class TermGlossary:
         self._ordered = sorted(self.mapping.items(), key=lambda kv: len(kv[0]), reverse=True)
 
     @classmethod
-    def load_with_builtin(cls, custom_path: Path | None = None) -> TermGlossary:
+    def load_with_builtin(
+        cls,
+        custom_path: Path | None = None,
+        course_glossary_path: Path | None = None,
+    ) -> TermGlossary:
         builtin_path = Path(__file__).resolve().parent.parent / "data" / "glossary_builtin.json"
         merged: dict[str, str] = {}
-        if builtin_path.exists():
-            data = json.loads(builtin_path.read_text(encoding="utf-8"))
-            for right, wrongs in data.items():
-                wrong_list = [wrongs] if isinstance(wrongs, str) else list(wrongs or [])
-                for wrong in wrong_list:
-                    if isinstance(wrong, str) and wrong.strip():
-                        merged[wrong.strip()] = str(right)
-        if custom_path and custom_path.exists():
-            try:
-                custom = json.loads(custom_path.read_text(encoding="utf-8"))
-            except Exception:
-                custom = {}
-            for key, value in custom.items():
+        for src_path in (builtin_path, custom_path, course_glossary_path):
+            if not src_path or not src_path.exists():
+                continue
+            data = load_json_or(src_path, {})
+            if not isinstance(data, dict):
+                continue
+            for key, value in data.items():
                 if isinstance(value, list):
                     for wrong in value:
                         if isinstance(wrong, str) and wrong.strip():
@@ -84,6 +84,67 @@ class TermGlossary:
                 elif isinstance(value, str) and value.strip():
                     merged[key] = value.strip()
         return cls(merged)
+
+    @staticmethod
+    def load_course_glossary(course_glossary_path: Path) -> dict[str, list[str]]:
+        """Read course-level glossary.json as {standard_term: [wrong_variants...]}."""
+        if not course_glossary_path.exists():
+            return {}
+        raw = load_json_or(course_glossary_path, {})
+        if not isinstance(raw, dict):
+            return {}
+        out: dict[str, list[str]] = {}
+        for k, v in raw.items():
+            term = str(k).strip()
+            if not term:
+                continue
+            if isinstance(v, list):
+                out[term] = list(dict.fromkeys(str(x).strip() for x in v if str(x).strip()))
+            elif isinstance(v, str) and v.strip():
+                # 兼容 wrong->right 写法时转为 standard->[wrong]
+                std = v.strip()
+                out.setdefault(std, [])
+                if term not in out[std]:
+                    out[std].append(term)
+        return out
+
+    @staticmethod
+    def save_course_glossary(course_glossary_path: Path, data: dict[str, list[str]]) -> dict[str, list[str]]:
+        clean: dict[str, list[str]] = {}
+        for k, v in (data or {}).items():
+            term = str(k).strip()
+            if not term:
+                continue
+            variants = list(dict.fromkeys(str(x).strip() for x in (v or []) if str(x).strip()))
+            clean[term] = variants
+        course_glossary_path.parent.mkdir(parents=True, exist_ok=True)
+        course_glossary_path.write_text(
+            json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        return clean
+
+    @classmethod
+    def merge_course_hotwords(
+        cls,
+        course_glossary_path: Path,
+        hotwords: list[str],
+        *,
+        max_new: int = 20,
+    ) -> dict[str, list[str]]:
+        """Incrementally seed high-confidence course hotwords into glossary.json without overwriting user edits."""
+        cur = cls.load_course_glossary(course_glossary_path)
+        added = 0
+        for raw in hotwords or []:
+            term = str(raw).strip()
+            if len(term) < 2 or term in cur:
+                continue
+            cur[term] = []
+            added += 1
+            if added >= max_new:
+                break
+        if added > 0 or not course_glossary_path.exists():
+            return cls.save_course_glossary(course_glossary_path, cur)
+        return cur
 
     def apply(self, text: str) -> tuple[str, list[tuple[str, str]]]:
         """Apply longest-match terminology replacement; returns (corrected, applied_pairs)."""
@@ -109,9 +170,13 @@ class HomophoneCorrector:
         builtin_path = Path(__file__).resolve().parent.parent / "data" / "homophones_builtin.json"
         merged: dict[str, str] = {}
         if builtin_path.exists():
-            merged.update(json.loads(builtin_path.read_text(encoding="utf-8")))
+            data = load_json_or(builtin_path, {})
+            if isinstance(data, dict):
+                merged.update(data)
         if custom_path and custom_path.exists():
-            merged.update(json.loads(custom_path.read_text(encoding="utf-8")))
+            data = load_json_or(custom_path, {})
+            if isinstance(data, dict):
+                merged.update(data)
         return cls(merged)
 
     def apply(self, text: str) -> tuple[str, list[tuple[str, str]]]:

@@ -228,19 +228,25 @@ def transcribe_cloud_openai_audio(
     emit: Callable[..., None],
     overlap_sec: int = 15,
 ) -> list[dict[str, Any]]:
-    """Transcribe audio via OpenAI-compatible /audio/transcriptions with 15s overlap chunking."""
+    """Transcribe audio via OpenAI-compatible /audio/transcriptions with concurrent chunk upload."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     from openai import OpenAI
 
-    client = OpenAI(api_key=api_key, base_url=base_url.rstrip("/"))
     chunks = split_audio_for_cloud(wav_path, chunk_sec=720, overlap_sec=overlap_sec)
     if not chunks:
         raise RuntimeError("音频切片失败")
 
     prompt = "、".join(hotwords[:12]) if hotwords else None
-    chunk_results: list[tuple[float, float, list[dict[str, Any]]]] = []
+    results_map: dict[int, tuple[float, float, list[dict[str, Any]]]] = {}
+    lock = threading.Lock()
+    done_cnt = 0
+    total_chunks = len(chunks)
+    base = base_url.rstrip("/")
 
-    for idx, (chunk_path, offset_sec, chunk_dur) in enumerate(chunks, 1):
-        emit("asr", 82.0 + (idx / max(1, len(chunks))) * 8.0, f"云端高精度语音识别中 ({model} · 第 {idx}/{len(chunks)} 段)...")
+    def _run_chunk(idx: int, chunk_path: Path, offset_sec: float, chunk_dur: float) -> None:
+        nonlocal done_cnt
+        client = OpenAI(api_key=api_key, base_url=base)
         with chunk_path.open("rb") as fh:
             resp = client.audio.transcriptions.create(
                 model=model,
@@ -262,8 +268,19 @@ def transcribe_cloud_openai_audio(
             text = str(getattr(resp, "text", "") or "").strip()
             if text:
                 chunk_segs = _estimate_sentence_segments(text, offset_sec, chunk_dur)
-        chunk_results.append((offset_sec, chunk_dur, chunk_segs))
+        with lock:
+            results_map[idx] = (offset_sec, chunk_dur, chunk_segs)
+            done_cnt += 1
+            emit("asr", 82.0 + (done_cnt / max(1, total_chunks)) * 8.0, f"云端并发识别中 ({model} · {done_cnt}/{total_chunks} 段)...")
 
+    emit("asr", 82.0, f"开始云端并发识别 ({model} · 共 {total_chunks} 段)...")
+    workers = min(3, total_chunks)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futs = [pool.submit(_run_chunk, idx, cp, off, dur) for idx, (cp, off, dur) in enumerate(chunks)]
+        for fut in as_completed(futs):
+            fut.result()
+
+    chunk_results = [results_map[i] for i in range(total_chunks)]
     return merge_overlapped_chunk_segments(chunk_results, overlap_sec=float(overlap_sec))
 
 

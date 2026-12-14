@@ -42,7 +42,7 @@ def detect_conflicts(items: list[ScheduleItem]) -> list[tuple[str, str]]:
     conflicts: list[tuple[str, str]] = []
     by_date: dict[str, list[ScheduleItem]] = {}
     for it in items:
-        if not it.confirmed:
+        if not it.confirmed or not str(it.date or "").strip():
             continue
         by_date.setdefault(it.date, []).append(it)
 
@@ -74,7 +74,7 @@ _DDL_NOISE_RE = re.compile(
 )
 
 _DATE_FULL_RE = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")
-_DATE_MD_RE = re.compile(r"(?<!\d)(\d{1,2})[月.](\d{1,2})日?(?!\d)")
+_DATE_MD_RE = re.compile(r"(?<!\d)(\d{1,2})[月./-](\d{1,2})日?(?!\d)")
 
 
 def _extract_date_from_text(text: str, *, default_year: int | None = None) -> str:
@@ -121,12 +121,15 @@ def is_similar_schedule_item(a: ScheduleItem, b: ScheduleItem) -> bool:
         return False
 
 
-def collect_ddl_evidence_blocks(session_dir: Path, *, max_blocks: int = 40) -> list[dict[str, str]]:
+def collect_ddl_evidence_blocks(session_dir: Path, *, max_blocks: int = 80) -> list[dict[str, str]]:
     """Collect whole-page PPT blocks, transcript paragraphs, and notes mentioning DDL/grading/exam."""
     blocks: list[dict[str, str]] = []
     seen_snip: set[str] = set()
+    ppt_quota = max(20, max_blocks // 2)
 
     def _push(source_type: str, label: str, text: str) -> None:
+        if source_type == "ppt" and sum(1 for b in blocks if b["source"] == "ppt") >= ppt_quota:
+            return
         cleaned = text.strip()
         if len(cleaned) < 4 or not _DDL_HINT_RE.search(cleaned):
             return
@@ -140,7 +143,7 @@ def collect_ddl_evidence_blocks(session_dir: Path, *, max_blocks: int = 40) -> l
     slides_idx = session_dir / "slides" / "slides_index.json"
     if slides_idx.exists():
         try:
-            slides = json.loads(slides_idx.read_text(encoding="utf-8")).get("slides", [])
+            slides = load_json(slides_idx).get("slides", [])
             for sl in slides:
                 ocr = str(sl.get("ocr_text", "")).strip()
                 if ocr:
@@ -247,7 +250,7 @@ def extract_ddl_candidates(
             )
             if not any(is_similar_schedule_item(item, x) for x in candidates):
                 candidates.append(item)
-            if len(candidates) >= 12:
+            if len(candidates) >= 30:
                 return candidates
     return candidates
 
@@ -310,7 +313,7 @@ class ScheduleStore:
         for it in items:
             if it.id == item_id:
                 data = it.model_dump()
-                for k in ("kind", "course_name", "title", "date", "start_time", "end_time", "location", "confirmed"):
+                for k in ("kind", "course_name", "title", "date", "start_time", "end_time", "location", "notes", "confirmed", "done"):
                     if k in patch and patch[k] is not None:
                         data[k] = patch[k]
                 updated.append(ScheduleItem.model_validate(data))

@@ -87,7 +87,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
 
   useEffect(() => {
     if (syncPulse <= 0) return;
-    ignoreScrollUntilRef.current = Date.now() + 500;
+    ignoreScrollUntilRef.current = Date.now() + 1400;
     const idx = findClosestIndex(linkedTimeSec);
     if (idx >= 0) {
       scrollContainerToItem(idx);
@@ -107,7 +107,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             Math.max(0, Math.round(scrollSyncTarget.ratio * (filteredSegments.length - 1)))
           );
     if (idx >= 0) {
-      ignoreScrollUntilRef.current = Date.now() + 900;
+      ignoreScrollUntilRef.current = Date.now() + 1400;
       scrollContainerToItem(idx);
     }
   }, [syncScroll, scrollSyncTarget]);
@@ -137,10 +137,10 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       const seg = filteredSegments[bestIdx];
       const st = Number(seg?.start ?? seg?.start_sec ?? 0);
       const ratio =
-        filteredSegments.length > 1
-          ? bestIdx / (filteredSegments.length - 1)
-          : totalDurationSec > 0
-            ? st / totalDurationSec
+        totalDurationSec > 0
+          ? Math.min(1, Math.max(0, st / totalDurationSec))
+          : filteredSegments.length > 1
+            ? bestIdx / (filteredSegments.length - 1)
             : 0;
       const slIdx = slides.findIndex((sl) =>
         (sl.segments ?? []).some((s) => st >= s.start_sec - 1 && st <= s.end_sec + 1)

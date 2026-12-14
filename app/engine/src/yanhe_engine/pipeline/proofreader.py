@@ -10,6 +10,7 @@ from typing import Any
 import cv2
 from PIL import Image
 
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.pipeline.exporter import export_slides_pdf
 
 _LOCK_BLOCK_RE = re.compile(
@@ -22,7 +23,7 @@ def _load_slides_index(session_dir: Path) -> dict[str, Any]:
     idx_file = session_dir / "slides" / "slides_index.json"
     if not idx_file.exists():
         return {"slides": []}
-    return json.loads(idx_file.read_text(encoding="utf-8"))
+    return load_json_or(idx_file, {"slides": []})
 
 
 def _save_slides_index(session_dir: Path, data: dict[str, Any]) -> None:

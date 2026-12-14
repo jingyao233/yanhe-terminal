@@ -158,11 +158,12 @@ def fetch_yanhe_session_media(
     from yanhe_engine.plugins.yanhe_stage0.stage0_fetch import run_stage0
 
     output_dir.mkdir(parents=True, exist_ok=True)
-    vga = output_dir / "vga.mp4"
-    if _is_valid_cached_video(vga):
-        if on_cached is not None:
-            on_cached(vga)
-        return vga
+    for cname in ("vga.mp4", "video.mp4"):
+        cached = output_dir / cname
+        if _is_valid_cached_video(cached):
+            if on_cached is not None:
+                on_cached(cached)
+            return cached
 
     cfg = PipelineConfig(media=MediaConfig(prefer_vga=True))
     meta = run_stage0(
@@ -172,8 +173,14 @@ def fetch_yanhe_session_media(
         config=cfg,
         on_progress=on_progress,
     )
-    if meta.video_path and Path(meta.video_path).exists():
-        return Path(meta.video_path)
-    if vga.exists():
-        return vga
+    if meta.video_path:
+        cand = Path(meta.video_path)
+        if not cand.is_absolute():
+            cand = output_dir / cand
+        if cand.exists():
+            return cand
+    for cname in ("vga.mp4", "video.mp4"):
+        fallback = output_dir / cname
+        if fallback.exists():
+            return fallback
     raise RuntimeError("延河课堂拉流完成但未找到有效的视频文件")

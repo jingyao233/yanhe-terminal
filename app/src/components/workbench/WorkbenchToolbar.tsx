@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Download, ExternalLink, FileText, Link2, Tag } from "lucide-react";
+import { ChevronDown, Download, ExternalLink, FileText, GitBranch, Link2, RotateCcw, Tag } from "lucide-react";
+import { MindmapModal } from "../MindmapModal";
 import { TechTooltip } from "../TechTooltip";
 import type { SessionDetail } from "../WorkbenchView";
 
@@ -10,6 +11,10 @@ export type ModuleId = "slides" | "editor" | "transcript" | "ai" | "video" | "to
 const SERENE_EASE = [0.22, 1, 0.36, 1] as const;
 
 interface WorkbenchToolbarProps {
+  engineUrl?: string;
+  onJumpToTime?: (sec: number) => void;
+  onJumpToSlide?: (slideIndexOrId: number | string) => void;
+  notesDraft?: string;
   courses: any[];
   activeCourse: any;
   courseSessions: any[];
@@ -26,6 +31,11 @@ interface WorkbenchToolbarProps {
   sessionDetail: SessionDetail | null;
   onExport: (fmt: "pdf" | "pptx" | "docx" | "md" | "txt" | "srt") => void;
   onExportHandout: () => void;
+  onResumeSession?: (
+    sessionDir: string,
+    label: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => void;
   handoutBusy: boolean;
   onApplyStudyPreset: () => void;
   onResetLayout: () => void;
@@ -34,6 +44,10 @@ interface WorkbenchToolbarProps {
 }
 
 export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
+  engineUrl = "http://127.0.0.1:8765",
+  onJumpToTime,
+  onJumpToSlide,
+  notesDraft,
   courses,
   activeCourse,
   courseSessions,
@@ -50,6 +64,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
   sessionDetail,
   onExport,
   onExportHandout,
+  onResumeSession,
   handoutBusy,
   onApplyStudyPreset,
   onResetLayout,
@@ -59,7 +74,15 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
   const [coursePickerOpen, setCoursePickerOpen] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [rerunOpen, setRerunOpen] = useState(false);
   const [hotwordsOpen, setHotwordsOpen] = useState(false);
+  const [glossaryOpen, setGlossaryOpen] = useState(false);
+  const [glossaryMap, setGlossaryMap] = useState<Record<string, string[]>>({});
+  const [newStdTerm, setNewStdTerm] = useState("");
+  const [newWrongVariants, setNewWrongVariants] = useState("");
+  const [glossaryBusy, setGlossaryBusy] = useState(false);
+  const [glossaryMsg, setGlossaryMsg] = useState<string | null>(null);
+  const [mindmapOpen, setMindmapOpen] = useState(false);
   const [hotwordsPos, setHotwordsPos] = useState<{ top: number; left: number; maxHeight: number }>({
     top: 80,
     left: 16,
@@ -68,6 +91,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
   const coursePickerRef = useRef<HTMLDivElement | null>(null);
   const switcherRef = useRef<HTMLDivElement | null>(null);
   const exportRef = useRef<HTMLDivElement | null>(null);
+  const rerunRef = useRef<HTMLDivElement | null>(null);
   const hotwordsRef = useRef<HTMLDivElement | null>(null);
   const hotwordsPopoverRef = useRef<HTMLDivElement | null>(null);
 
@@ -93,6 +117,9 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
       }
       if (exportRef.current && !exportRef.current.contains(target)) {
         setExportOpen(false);
+      }
+      if (rerunRef.current && !rerunRef.current.contains(target)) {
+        setRerunOpen(false);
       }
       if (
         hotwordsRef.current &&
@@ -387,6 +414,35 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                               </span>
                             ))}
                           </div>
+                          {activeCourse?.path && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setHotwordsOpen(false);
+                                setGlossaryOpen(true);
+                                setGlossaryMap({});
+                                setNewStdTerm("");
+                                setNewWrongVariants("");
+                                setGlossaryMsg(null);
+                                try {
+                                  const res = await fetch(
+                                    `${engineUrl}/api/course/glossary?course_dir=${encodeURIComponent(activeCourse.path)}`
+                                  );
+                                  if (res.ok) {
+                                    const data = await res.json();
+                                    setGlossaryMap(data.terms || {});
+                                  } else {
+                                    setGlossaryMsg("加载课程术语表失败，请稍后重试。");
+                                  }
+                                } catch {
+                                  setGlossaryMsg("无法连接引擎加载课程术语表。");
+                                }
+                              }}
+                              className="mt-3 w-full border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] py-1.5 text-[11px] font-semibold text-[var(--rl-accent)] hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+                            >
+                              管理课程术语表 ({activeCourse.course_name ?? "当前课程"})
+                            </button>
+                          )}
                         </motion.div>
                       )}
                     </AnimatePresence>,
@@ -394,6 +450,135 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                   )}
               </div>
             )}
+            {glossaryOpen &&
+              activeCourse?.path &&
+              createPortal(
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
+                  <div className="w-full max-w-lg border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 shadow-2xl">
+                    <div className="mb-3 flex items-center justify-between border-b border-[var(--rl-line)] pb-2">
+                      <div>
+                        <div className="font-mono-tech text-[10px] text-[var(--rl-accent)]">COURSE GLOSSARY // 术语纠错</div>
+                        <h3 className="text-sm font-bold text-[var(--rl-ink)]">
+                          {activeCourse.course_name ?? "当前课程"} · 课程级术语表
+                        </h3>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setGlossaryOpen(false)}
+                        className="border border-[var(--rl-line)] px-2 py-0.5 text-xs text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                      >
+                        关闭
+                      </button>
+                    </div>
+                    <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-5">
+                      <input
+                        value={newStdTerm}
+                        onChange={(e) => setNewStdTerm(e.target.value)}
+                        placeholder="标准术语（如 终止密码子）"
+                        className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-xs text-[var(--rl-ink)] sm:col-span-2"
+                      />
+                      <input
+                        value={newWrongVariants}
+                        onChange={(e) => setNewWrongVariants(e.target.value)}
+                        placeholder="常见误词（逗号分隔，可留空）"
+                        className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-xs text-[var(--rl-ink)] sm:col-span-2"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const std = newStdTerm.trim();
+                          if (!std) return;
+                          const vars = newWrongVariants
+                            .split(/[,，、]/)
+                            .map((s) => s.trim())
+                            .filter(Boolean);
+                          setGlossaryMap((prev) => ({
+                            ...prev,
+                            [std]: Array.from(new Set([...(prev[std] || []), ...vars])),
+                          }));
+                          setNewStdTerm("");
+                          setNewWrongVariants("");
+                        }}
+                        className="bg-[var(--rl-signal)] px-2.5 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)] hover:bg-[var(--rl-accent)]"
+                      >
+                        添加
+                      </button>
+                    </div>
+                    <div className="max-h-60 space-y-1.5 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-field)] p-2.5">
+                      {Object.keys(glossaryMap).length === 0 ? (
+                        <div className="py-4 text-center text-xs text-[var(--rl-muted)]">暂无自定义术语，可由上方添加或等待课程自动沉淀。</div>
+                      ) : (
+                        Object.entries(glossaryMap).map(([term, variants]) => (
+                          <div key={term} className="flex items-center justify-between gap-2 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1.5 text-xs">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-semibold text-[var(--rl-ink)]">{term}</span>
+                              {variants.length > 0 && (
+                                <span className="ml-2 text-[11px] text-[var(--rl-muted)]">
+                                  ← {variants.join(" / ")}
+                                </span>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setGlossaryMap((prev) => {
+                                  const next = { ...prev };
+                                  delete next[term];
+                                  return next;
+                                })
+                              }
+                              className="text-[11px] text-red-500 hover:underline"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                    {glossaryMsg && (
+                      <div className={`mt-2 text-xs ${glossaryMsg.includes("失败") || glossaryMsg.includes("无法") ? "text-red-500" : "text-emerald-600"}`}>{glossaryMsg}</div>
+                    )}
+                    <div className="mt-3 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={glossaryBusy}
+                        onClick={async () => {
+                          setGlossaryBusy(true);
+                          setGlossaryMsg(null);
+                          try {
+                            const res = await fetch(`${engineUrl}/api/course/glossary`, {
+                              method: "POST",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ course_dir: activeCourse.path, terms: glossaryMap }),
+                            });
+                            if (res.ok) {
+                              setGlossaryMsg("已保存！下次校对或生成笔记时将自动生效。");
+                            } else {
+                              setGlossaryMsg("保存术语表失败，请检查引擎状态。");
+                            }
+                          } catch {
+                            setGlossaryMsg("无法连接引擎保存术语表。");
+                          } finally {
+                            setGlossaryBusy(false);
+                          }
+                        }}
+                        className="bg-[var(--rl-accent)] px-4 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)] disabled:opacity-50"
+                      >
+                        {glossaryBusy ? "保存中..." : "保存术语表"}
+                      </button>
+                    </div>
+                  </div>
+                </div>,
+                document.body
+              )}
+            <button
+              type="button"
+              onClick={() => setMindmapOpen(true)}
+              className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+            >
+              <GitBranch className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+              <span>思维导图</span>
+            </button>
             <button
               onClick={() =>
                 window.yanheDesktop?.openPath(sessionDetail.slides_pdf_path ?? sessionDetail.slides_dir)
@@ -402,6 +587,86 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
             >
               打开课件 (PDF)
             </button>
+
+            {onResumeSession && sessionDetail && (
+              <div ref={rerunRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setRerunOpen((v) => !v)}
+                  className={`flex items-center gap-1.5 border px-3 py-1.5 transition-colors ${
+                    activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
+                      ? "border-amber-500/70 bg-amber-500/10 font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
+                      : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                  }`}
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                  <span>
+                    {activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty ? "强制重跑" : "重跑"}
+                  </span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[var(--rl-muted)] transition-transform duration-200 ${
+                      rerunOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
+                    }`}
+                  />
+                </button>
+                <AnimatePresence>
+                  {rerunOpen && (
+                    <motion.div
+                      initial={{ opacity: 0, y: -6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.16, ease: SERENE_EASE }}
+                      className="absolute right-0 top-9 z-40 w-56 border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-1.5 shadow-[0_16px_40px_var(--rl-shadow)] backdrop-blur-md"
+                    >
+                      {(activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRerunOpen(false);
+                            onResumeSession(
+                              sessionDetail.session_dir,
+                              activeSessObj?.meta?.primary_title || activeSessObj?.label || "当前课次",
+                              { forceRun: true, mode: "full" }
+                            );
+                          }}
+                          className="mb-1 flex w-full items-center gap-2 border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-left text-xs font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> 强制完整识别（忽略空课）
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRerunOpen(false);
+                          onResumeSession(
+                            sessionDetail.session_dir,
+                            activeSessObj?.meta?.primary_title || activeSessObj?.label || "当前课次",
+                            { forceRun: true, mode: "full" }
+                          );
+                        }}
+                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" /> 重跑完整流程
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRerunOpen(false);
+                          onResumeSession(
+                            sessionDetail.session_dir,
+                            activeSessObj?.meta?.primary_title || activeSessObj?.label || "当前课次",
+                            { mode: "notes_only" }
+                          );
+                        }}
+                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                      >
+                        <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 仅重做 AI 笔记
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            )}
 
             <div ref={exportRef} className="relative">
               <TechTooltip termKey="wb_export_bundle">
@@ -488,6 +753,18 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                 <span>独立窗口</span>
               </button>
             </TechTooltip>
+            <MindmapModal
+              open={mindmapOpen}
+              onClose={() => setMindmapOpen(false)}
+              engineUrl={engineUrl}
+              sessionDir={activeSessionDir}
+              courseDir={activeCourse?.path ?? null}
+              courseName={activeCourse?.course_name ?? "课程知识导图"}
+              notesMarkdown={notesDraft ?? sessionDetail.notes_markdown}
+              onSeekTime={onJumpToTime}
+              onSeekSlide={onJumpToSlide}
+              onOpenSession={setActiveSessionDir}
+            />
           </div>
         )}
       </div>

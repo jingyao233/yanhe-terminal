@@ -43,8 +43,10 @@ _PROMPT_FRAGMENTS: tuple[str, ...] = (
     "大学课堂讲解",
     "课堂普通话讲解",
 )
-#: 回声指纹匹配的最长时长（同一批解码出来的短句才会共享同一组概率）。
-_ECHO_RESIDUE_MAX_DURATION_SEC = 5.0
+#: 片尾下课后闲聊关键词与保留学术关键词
+_TAIL_DISMISS_RE = re.compile(r"(?:下课|今天就(?:先)?到这|讲到这里|先讲到这|今天就讲到这|散会)")
+_TAIL_CHITCHAT_RE = re.compile(r"^(?:拜拜|再见|老师再见|老师辛苦|辛苦了|谢谢老师|拜|走吧|走了|嗯+|哦+|好+)$")
+_TAIL_KEEP_ACADEMIC_RE = re.compile(r"(?:作业|考试|实验|复习|重点|DDL|截止|下周|提交|报告|答疑|题目)", re.IGNORECASE)
 
 
 def _compact(text: str) -> str:
@@ -97,6 +99,10 @@ def _looks_like_prompt_echo(text: str, prompt: str) -> bool:
     return len(compact) <= max(24, len(seed) * 2) and (seed in compact or compact in seed)
 
 
+#: 回声指纹匹配的最长时长（同一批解码出来的短句才会共享同一组概率）。
+_ECHO_RESIDUE_MAX_DURATION_SEC = 5.0
+
+
 def sanitize_transcribed_segments(
     segments: list[dict[str, Any]],
     *,
@@ -112,6 +118,7 @@ def sanitize_transcribed_segments(
     dropped: list[dict[str, Any]] = []
     tail_from = max(0.0, total_duration - _TAIL_WINDOW_SEC) if total_duration > 0 else float("inf")
     echo_fingerprint: tuple[Any, Any] | None = None
+    dismissed_at: float | None = None
 
     for seg in segments:
         text = str(seg.get("text", "")).strip()
@@ -121,6 +128,7 @@ def sanitize_transcribed_segments(
         end = float(seg.get("end", start))
         duration = max(0.0, end - start)
         fingerprint = (seg.get("avg_logprob"), seg.get("no_speech_prob"))
+        compact = _compact(text)
 
         if _looks_like_subtitle_boilerplate(text):
             dropped.append({"start": start, "text": text, "reason": "字幕套话幻觉"})
@@ -136,6 +144,7 @@ def sanitize_transcribed_segments(
         if had_echo:
             seg = {**seg, "text": remaining}
             text = remaining
+            compact = _compact(text)
         elif _looks_like_prompt_echo(text, prompt):
             dropped.append({"start": start, "text": text, "reason": "提示词回声幻觉"})
             echo_fingerprint = fingerprint
@@ -162,6 +171,17 @@ def sanitize_transcribed_segments(
         ):
             dropped.append({"start": start, "text": text, "reason": "片尾低置信长段"})
             continue
+
+        # 片尾明确宣布下课之后，隔了较长静音出现的零星告别/闲聊短句过滤（保留作业/考试提醒）
+        if start >= tail_from and not _TAIL_KEEP_ACADEMIC_RE.search(text):
+            if dismissed_at is not None and (
+                _TAIL_CHITCHAT_RE.match(compact)
+                or (start - dismissed_at >= 8.0 and len(compact) <= 14)
+            ):
+                dropped.append({"start": start, "text": text, "reason": "片尾下课后闲聊"})
+                continue
+            if _TAIL_DISMISS_RE.search(text) and len(compact) <= 24:
+                dismissed_at = end
 
         kept.append(seg)
 
@@ -283,7 +303,20 @@ def transcribe_with_faster_whisper(
             sv_dir = session_paths.root.parents[2] / "_models" / "sensevoice"
             sv_segs = transcribe_local_sensevoice(wav_path=wav_path, models_dir=sv_dir, emit=emit)
             if sv_segs:
-                return dedup_and_merge_segments(sv_segs)
+                sv_dur = 0.0
+                try:
+                    import wave
+                    with wave.open(str(wav_path), "rb") as wf:
+                        fr = wf.getframerate()
+                        if fr > 0:
+                            sv_dur = wf.getnframes() / float(fr)
+                except Exception:
+                    sv_dur = max((float(s.get("end", 0.0)) for s in sv_segs), default=0.0)
+                sv_clean, _sv_dropped = sanitize_transcribed_segments(
+                    dedup_and_merge_segments(sv_segs),
+                    total_duration=sv_dur,
+                )
+                return sv_clean
         except Exception as exc:
             emit("asr", 81.5, f"本地 SenseVoice 不可用 ({exc})，自动切换至 Faster-Whisper...")
 
@@ -337,6 +370,8 @@ def transcribe_with_faster_whisper(
 
     _emit_asr(81.5, f"模型就绪，开始 {device.upper()} 批处理语音转写 ({model_size})...")
     prompt = "以下是大学课堂普通话讲解。"
+    hotwords_clean = [w.strip() for w in (hotwords or []) if w and w.strip()]
+    hotwords_str = ", ".join(list(dict.fromkeys(hotwords_clean))[:30])
     cfg_rep = float(cfg.asr.repetition_penalty) if cfg else 1.0
     rep_pen = max(1.1, cfg_rep) if cfg_rep <= 1.0 else cfg_rep
     temp_schedule = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
@@ -352,6 +387,8 @@ def transcribe_with_faster_whisper(
         vad_kwargs: dict[str, Any] = {"vad_filter": vad_filter}
         if vad_filter:
             vad_kwargs["vad_parameters"] = vad_params
+        if hotwords_str:
+            vad_kwargs["hotwords"] = hotwords_str
         if device == "cuda":
             try:
                 batched = BatchedInferencePipeline(model=model)

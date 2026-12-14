@@ -107,7 +107,7 @@ def test_extract_slides_filters_playback_video_and_exports_clip(
     assert len(saved_idx["video_clips"]) == 1
 
 
-def test_merge_and_export_video_clips_combines_same_slide_fragments(
+def test_merge_and_export_video_clips_does_not_merge_distant_same_slide_fragments(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     import subprocess
@@ -124,12 +124,12 @@ def test_merge_and_export_video_clips_combines_same_slide_fragments(
     monkeypatch.setattr(subprocess, "run", fake_run)
 
     raw_spans = [
+        # 相邻两段（间隔 2s <= 4s）应合并为 1 段
         {"start_sec": 1124.0, "end_sec": 1132.0, "after_slide_id": "slide_005"},
-        {"start_sec": 1140.0, "end_sec": 1148.0, "after_slide_id": "slide_005"},
+        {"start_sec": 1134.0, "end_sec": 1142.0, "after_slide_id": "slide_005"},
+        # 相隔超过 1 分钟的同页碎片绝不硬拼
         {"start_sec": 1204.0, "end_sec": 1212.0, "after_slide_id": "slide_005"},
-        {"start_sec": 1264.0, "end_sec": 1272.0, "after_slide_id": "slide_005"},
-        {"start_sec": 1508.0, "end_sec": 1512.0, "after_slide_id": "slide_005"},
-        # Separate video after a different slide should stay separate
+        {"start_sec": 1508.0, "end_sec": 1516.0, "after_slide_id": "slide_005"},
         {"start_sec": 2100.0, "end_sec": 2120.0, "after_slide_id": "slide_012"},
     ]
     clips = slide_extractor._merge_and_export_video_clips(
@@ -138,11 +138,13 @@ def test_merge_and_export_video_clips_combines_same_slide_fragments(
         slides_dir=slides_dir,
         duration_sec=3000.0,
     )
-    assert len(clips) == 2
+    assert len(clips) == 4
     assert clips[0]["after_slide_id"] == "slide_005"
     assert clips[0]["start_sec"] == 1124.0
-    assert clips[0]["end_sec"] == 1512.0
-    assert clips[1]["after_slide_id"] == "slide_012"
+    assert clips[0]["end_sec"] == 1142.0
+    assert clips[1]["start_sec"] == 1204.0
+    assert clips[2]["start_sec"] == 1508.0
+    assert clips[3]["after_slide_id"] == "slide_012"
 
 
 def test_export_interleaves_video_clip_thumbs_and_keeps_short_text_slides(tmp_path: Path) -> None:

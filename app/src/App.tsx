@@ -205,6 +205,15 @@ export default function App() {
             <span className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-0.5 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
               v{store.appUpdate.localVersion}
             </span>
+            {store.appUpdate.hasUpdate && (
+              <button
+                onClick={() => store.setTier("settings")}
+                title={`发现新版本 v${store.appUpdate.remoteVersion}，点击前往更新`}
+                className="no-drag flex items-center gap-1 border border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--rl-accent)] animate-pulse hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+              >
+                NEW v{store.appUpdate.remoteVersion}
+              </button>
+            )}
           </div>
 
           <div className="no-drag flex items-center gap-3">
@@ -404,7 +413,7 @@ export default function App() {
                   progress={store.progress}
                   progressHistory={store.progressHistory}
                   taskStartedAt={store.taskStartedAt}
-                  nowMs={store.nowMs}
+                  engineUrl={ENGINE_URL}
                   onOpenSession={(path) => {
                     store.setActiveSessionDir(path);
                     store.setTier("workbench");
@@ -470,6 +479,7 @@ export default function App() {
                     costInfo={store.costInfo}
                     onExport={store.handleExport}
                     onExportHandout={store.handleExportHandout}
+                    onResumeSession={store.handleResumeSession}
                     onSaveNotes={store.handleSaveNotes}
                     onCaptureSlide={store.handleCaptureSlide}
                     onReorderSlides={store.handleReorderSlides}
@@ -652,6 +662,66 @@ export default function App() {
         </Suspense>
 
         <AnimatePresence>
+          {store.appUpdate.hasUpdate &&
+            store.appUpdate.remoteVersion !== store.dismissedUpdateVersion &&
+            store.tier !== "settings" && (
+              <motion.div
+                key={`update-card-${store.appUpdate.remoteVersion}`}
+                initial={{ opacity: 0, y: 18 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: 12 }}
+                transition={{ duration: 0.22, ease: sereneEase }}
+                className="fixed bottom-6 left-20 z-[9990] w-80 border border-[var(--rl-accent)] bg-[var(--rl-surface)]/95 p-3.5 text-xs shadow-[0_14px_36px_var(--rl-shadow)] backdrop-blur-md"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--rl-line)] pb-2">
+                  <span className="font-mono-tech text-[10px] font-bold tracking-wider text-[var(--rl-accent)]">
+                    UPDATE // 发现新版本 v{store.appUpdate.remoteVersion}
+                  </span>
+                  <button
+                    onClick={() => store.dismissAppUpdate(store.appUpdate.remoteVersion)}
+                    title="忽略此版本"
+                    className="text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="mt-2 text-[11px] text-[var(--rl-muted)]">
+                  更新方式：
+                  <span className="font-semibold text-[var(--rl-ink)]">
+                    {store.appUpdate.updateKind === "ui_bundle" ? "轻量界面热更 (~4.5 MB)" : "完整安装包升级"}
+                  </span>
+                </div>
+                {store.appUpdate.releaseNotes && (
+                  <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--rl-ink)]">
+                    {store.appUpdate.releaseNotes}
+                  </div>
+                )}
+                <div className="mt-3 flex items-center gap-2">
+                  <button
+                    onClick={() => {
+                      store.setTier("settings");
+                      void store.handleApplyAppUpdate();
+                    }}
+                    disabled={store.appUpdate.status === "updating"}
+                    className="flex-1 bg-[var(--rl-accent)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--rl-signal-ink)] hover:opacity-90 disabled:opacity-50"
+                  >
+                    {store.appUpdate.status === "updating" ? `更新中 ${store.appUpdate.percent}%` : "立即更新"}
+                  </button>
+                  <button
+                    onClick={() => store.setTier("settings")}
+                    className="border border-[var(--rl-line-strong)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[11px] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+                  >
+                    详情
+                  </button>
+                  <button
+                    onClick={() => store.dismissAppUpdate(store.appUpdate.remoteVersion)}
+                    className="px-1.5 py-1.5 text-[11px] text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                  >
+                    忽略
+                  </button>
+                </div>
+              </motion.div>
+            )}
           {store.statusBanner && (
             <motion.div
               key={`${store.bannerTone}-${store.statusBanner}`}

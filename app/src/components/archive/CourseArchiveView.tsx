@@ -19,7 +19,11 @@ interface CourseArchiveViewProps {
   setMovingSessionDir: (dir: string | null) => void;
   setMoveTargetCourse: (name: string) => void;
   onOpenSession: (sessionPath: string) => void;
-  onResumeSession: (sessionPath: string, title: string) => void;
+  onResumeSession: (
+    sessionPath: string,
+    title: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => void;
   onMoveSession: (sessionPath: string) => void;
   onDragMoveSession: (sessionPath: string, targetCourse: string) => Promise<void>;
   onRenameCourse: (coursePath: string, newName: string) => Promise<boolean>;

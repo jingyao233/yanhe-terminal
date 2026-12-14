@@ -119,6 +119,14 @@ export function useStudioStore() {
     releaseNotes: "",
     downloadUrl: "",
   });
+  const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string>(
+    () => localStorage.getItem("yanhe_dismissed_update_ver") || ""
+  );
+  const didAutoCheckUpdateRef = useRef(false);
+  const dismissAppUpdate = (ver: string) => {
+    setDismissedUpdateVersion(ver);
+    localStorage.setItem("yanhe_dismissed_update_ver", ver);
+  };
   const [plugins, setPlugins] = useState<any[]>([]);
   const [courses, setCourses] = useState<any[]>([]);
   const [scheduleItems, setScheduleItems] = useState<CoursePlanItem[]>([]);
@@ -140,7 +148,6 @@ export function useStudioStore() {
       return [];
     }
   });
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const [running, setRunning] = useState(() => {
     try {
       const raw = sessionStorage.getItem("yanhe.latestProgress");
@@ -154,6 +161,7 @@ export function useStudioStore() {
   const [statusBanner, setStatusBannerState] = useState<string | null>(null);
   const [bannerTone, setBannerTone] = useState<BannerTone>("info");
   const bannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
   const [desktopNotify, setDesktopNotifyState] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem("yanhe_desktop_notify");
@@ -196,7 +204,13 @@ export function useStudioStore() {
     try {
       const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
       if (AudioCtx) {
-        const ctx = new AudioCtx();
+        if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+          audioCtxRef.current = new AudioCtx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === "suspended") {
+          void ctx.resume();
+        }
         const now = ctx.currentTime;
         [587.33, 880].forEach((freq, idx) => {
           const osc = ctx.createOscillator();
@@ -520,12 +534,6 @@ export function useStudioStore() {
       clearInterval(timer);
     };
   }, []);
-
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, [running]);
 
   useEffect(() => {
     let ws: WebSocket | null = null;
@@ -1155,23 +1163,39 @@ export function useStudioStore() {
     }
   };
 
-  const handleResumeSession = async (sessionDir: string, label: string) => {
+  useEffect(() => {
+    if (!config || didAutoCheckUpdateRef.current) return;
+    didAutoCheckUpdateRef.current = true;
+    const timer = window.setTimeout(() => {
+      void handleCheckAppUpdate(undefined, undefined, undefined, true);
+    }, 3000);
+    return () => window.clearTimeout(timer);
+  }, [config]);
+
+  const handleResumeSession = async (
+    sessionDir: string,
+    label: string,
+    options?: { forceRun?: boolean; mode?: "full" | "notes_only" }
+  ) => {
+    const forceRun = Boolean(options?.forceRun);
+    const mode = options?.mode ?? "full";
+    const actionText = mode === "notes_only" ? "重做 AI 笔记" : forceRun ? "强制完整识别" : "重跑完整流程";
     setRunning(true);
     setTier("overview");
-    notifyInfo(`正在断点续跑「${label}」...`);
-    setProgress({ stage: "init", percent: 2, message: `正在恢复「${label}」断点缓存...` });
+    notifyInfo(`正在对「${label}」执行${actionText}...`);
+    setProgress({ stage: "init", percent: 2, message: `正在准备「${label}」(${actionText})...` });
     const res = await requestJson(
       "/api/session/resume",
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_dir: sessionDir }),
+        body: JSON.stringify({ session_dir: sessionDir, force_run: forceRun, mode }),
       },
-      `「${label}」断点续跑失败`
+      `「${label}」${actionText}失败`
     );
     if (res.ok) {
       setActiveSessionDir(sessionDir);
-      notifyInfo(`「${label}」断点续跑完成`);
+      notifyInfo(`「${label}」${actionText}完成`);
       await refreshEngineState();
     } else {
       setRunning(false);
@@ -1571,7 +1595,12 @@ export function useStudioStore() {
     if (slides.length === 0) return;
     let targetIdx = -1;
     if (typeof slideIndexOrId === "number") {
-      targetIdx = Math.max(0, Math.min(slides.length - 1, Math.round(slideIndexOrId) - 1));
+      const num = Math.round(slideIndexOrId);
+      const expectedId = `slide_${String(num).padStart(3, "0")}`;
+      targetIdx = slides.findIndex((s) => s.slide_id === expectedId);
+      if (targetIdx < 0) {
+        targetIdx = Math.max(0, Math.min(slides.length - 1, num - 1));
+      }
     } else {
       targetIdx = slides.findIndex((s) => s.slide_id === slideIndexOrId);
     }
@@ -1869,7 +1898,8 @@ export function useStudioStore() {
   const handleCheckAppUpdate = async (
     repoOverride?: string,
     branchOverride?: string,
-    mirrorOverride?: string
+    mirrorOverride?: string,
+    silent = false
   ) => {
     const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
     const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
@@ -1880,12 +1910,14 @@ export function useStudioStore() {
       ""
     ).trim();
 
-    setAppUpdate((prev) => ({
-      ...prev,
-      status: "checking",
-      percent: 0,
-      message: mirror ? "正在通过加速镜像检查最新版本..." : "正在连接 GitHub 检查最新版本...",
-    }));
+    if (!silent) {
+      setAppUpdate((prev) => ({
+        ...prev,
+        status: "checking",
+        percent: 0,
+        message: mirror ? "正在通过加速镜像检查最新版本..." : "正在连接 GitHub 检查最新版本...",
+      }));
+    }
 
     try {
       if (appUpdate.mode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
@@ -1893,6 +1925,7 @@ export function useStudioStore() {
           repo || undefined,
           mirror || undefined
         );
+        if (silent && !res.ok) return;
         setAppUpdate((prev) => ({
           ...prev,
           localVersion: res.local_version || prev.localVersion,
@@ -1916,6 +1949,7 @@ export function useStudioStore() {
       if (!res.ok) {
         throw new Error(data?.detail || `检查更新失败（状态码 ${res.status}）`);
       }
+      if (silent && !data.ok) return;
       setAppUpdate((prev) => ({
         ...prev,
         localVersion: data.local_version || prev.localVersion,
@@ -1927,6 +1961,7 @@ export function useStudioStore() {
         message: data.message || "检查完成",
       }));
     } catch (err) {
+      if (silent) return;
       setAppUpdate((prev) => ({
         ...prev,
         status: "error",
@@ -2032,7 +2067,6 @@ export function useStudioStore() {
     scheduleCount,
     progress,
     progressHistory,
-    nowMs,
     running,
     statusBanner,
     bannerTone,
@@ -2150,6 +2184,8 @@ export function useStudioStore() {
     desktopNotify,
     setDesktopNotify,
     appUpdate,
+    dismissedUpdateVersion,
+    dismissAppUpdate,
     handleCheckAppUpdate,
     handleApplyAppUpdate,
     handleRestartAfterUpdate,

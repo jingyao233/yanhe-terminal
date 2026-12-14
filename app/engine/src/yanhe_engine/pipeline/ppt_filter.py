@@ -12,8 +12,8 @@ import imagehash
 import numpy as np
 from PIL import Image
 
-#: 同一页后来补拍的认字结果，至少要比原来多这么多字才替换（防止光标抖动白折腾）。
-_OCR_REFRESH_GROWTH = 1.15
+_OCR_REFRESH_GROWTH = 1.10
+_OCR_REFRESH_MIN_DELTA = 8
 #: 同一页补拍时，新旧文字至少要有这么多重合，才认作“同一页更完整的画面”。
 _OCR_REFRESH_MIN_SIMILARITY = 0.2
 
@@ -25,6 +25,18 @@ _EXPLORER_OR_DESKTOP_PATTERNS = [
     re.compile(r"\b\d{4}[/-]\d{1,2}[/-]\d{1,2}\s+\d{1,2}:\d{2}\b"),
     re.compile(r"(?:Adobe\s*Acrobat|Microsoft\s*Edge|Google\s*Chrome|WPS\s*Office|微信|QQ)\b", re.IGNORECASE),
 ]
+
+_EDITOR_STRONG_PATTERNS = [
+    re.compile(r"(?:单击此处添加备注|点击此处添加备注|点击添加备注|单击此处添加标题)"),
+    re.compile(r"(?:WPS\s*演示|PowerPoint\s*(?:Preview|演示文稿)?|幻灯片浏览|普通视图|阅读视图|备注页)"),
+    re.compile(r"第\s*\d+\s*页\s*/\s*共\s*\d+\s*页"),
+]
+
+_EDITOR_RIBBON_TOKENS = {
+    "文件", "开始", "插入", "绘图", "设计", "切换", "动画", "幻灯片放映",
+    "审阅", "视图", "帮助", "工具", "特色应用", "新建幻灯片", "版式", "重置",
+    "自动保存", "共享", "评论", "录制",
+}
 
 _NO_SIGNAL_PATTERNS = [
     re.compile(r"\bno\s*signal\b", re.IGNORECASE),
@@ -190,6 +202,38 @@ def is_visually_non_ppt(bgr: np.ndarray) -> tuple[bool, str]:
     return False, "visual_ok"
 
 
+def has_taskbar_non_ppt_evidence(raw_taskbar: bool, ocr_text: str) -> bool:
+    """Check whether a frame that had a Windows taskbar before border-cropping is non-PPT."""
+    if not raw_taskbar:
+        return False
+    tokens = normalize_ocr_tokens(ocr_text)
+    if len(tokens) < 4:
+        return True
+    for pattern in _EXPLORER_OR_DESKTOP_PATTERNS:
+        if pattern.search(ocr_text or ""):
+            return True
+    return False
+
+
+def _has_editor_chrome(ocr_text: str) -> bool:
+    """Detect PowerPoint / WPS editor window chrome (ribbon + notes/status bar)."""
+    if not ocr_text:
+        return False
+    strong_hits = sum(1 for p in _EDITOR_STRONG_PATTERNS if p.search(ocr_text))
+    lines = [ln.strip() for ln in ocr_text.splitlines() if ln.strip()]
+    ribbon_hits = 0
+    for ln in lines[:12]:
+        for tok in _EDITOR_RIBBON_TOKENS:
+            if tok in ln and len(ln) <= 24:
+                ribbon_hits += 1
+                break
+    if strong_hits >= 1 and (ribbon_hits >= 2 or strong_hits >= 2):
+        return True
+    if ribbon_hits >= 5:
+        return True
+    return False
+
+
 def evaluate_frame_is_ppt(
     bgr: np.ndarray,
     ocr_text: str,
@@ -206,6 +250,8 @@ def evaluate_frame_is_ppt(
 
     if not enable_filter:
         return FrameEvaluation(True, "filter_disabled", 1.0, phash_str, norm_text)
+
+    taskbar_hit = _has_windows_taskbar(bgr)
 
     # 1. Fast OpenCV visual pre-check (blank, black, No Signal, sparse desktop)
     vis_bad, vis_reason = is_visually_non_ppt(bgr)
@@ -224,13 +270,22 @@ def evaluate_frame_is_ppt(
     if hits >= 2:
         return FrameEvaluation(False, "desktop_or_explorer_ocr", 0.15, phash_str, norm_text)
 
+    # 3.5 Office / WPS editor window chrome (toolbar + notes/status bar)
+    if _has_editor_chrome(ocr_text):
+        return FrameEvaluation(False, "office_editor_chrome", 0.18, phash_str, norm_text)
+
     # 4. Windows taskbar heuristic combined with any desktop/app chrome hit or sparse OCR
-    if _has_windows_taskbar(bgr) and (hits >= 1 or len(tokens) < 4):
+    if taskbar_hit and (hits >= 1 or len(tokens) < 4):
         return FrameEvaluation(False, "windows_taskbar_detected", 0.2, phash_str, norm_text)
 
-    # 5. Embedded or full-screen video playback frame: high natural color entropy with almost no slide text
+    # 5. Embedded or full-screen video playback frame: high natural color entropy with no solid slide background & almost no text
     if len(tokens) < 4 and compute_color_entropy(bgr) >= 6.4:
-        return FrameEvaluation(False, "video_playback_frame", 0.12, phash_str, norm_text)
+        gray_small = cv2.resize(cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY), (160, 90))
+        hist = cv2.calcHist([gray_small], [0], None, [16], [0, 256]).flatten()
+        bg_ratio = float(hist.max()) / float(gray_small.size)
+        # 静态实验图/示意图通常有纯色留白边或底色块(bg_ratio较高)；全屏自然视频帧色彩分散
+        if bg_ratio < 0.28:
+            return FrameEvaluation(False, "video_playback_frame", 0.12, phash_str, norm_text)
 
     return FrameEvaluation(True, "valid_ppt", 0.95, phash_str, norm_text)
 
@@ -253,22 +308,39 @@ class GlobalSlideDeduplicator:
         target_tokens = normalize_ocr_tokens(ocr_text)
 
         best_slide: CanonicalSlide | None = None
-        best_dist = 999
+        best_score = -1.0
         for slide in self.slides:
             dist = target_hash - imagehash.hex_to_hash(slide.phash)
-            if dist <= self.phash_threshold:
-                if dist < best_dist:
-                    best_dist = dist
-                    best_slide = slide
-                continue
-            if len(target_tokens) >= 5 and len(slide.normalized_tokens) >= 5:
+            both_have_text = len(target_tokens) >= 4 and len(slide.normalized_tokens) >= 4
+
+            if both_have_text:
                 sim = jaccard_similarity(target_tokens, slide.normalized_tokens)
+                # 同模板不同内容的 PPT 哪怕 phash 很近，只要文字差别大也绝不合并（消灭假回看）
+                if dist <= self.phash_threshold:
+                    if sim >= self.text_jaccard_threshold or (dist <= 2 and sim >= 0.55):
+                        score = sim * 100.0 - dist
+                        if score > best_score:
+                            best_score = score
+                            best_slide = slide
+                    continue
                 if sim >= 0.85 and len(target_tokens) >= 6 and len(slide.normalized_tokens) >= 6:
-                    best_slide = slide
-                    best_dist = dist
+                    score = sim * 100.0 - dist
+                    if score > best_score:
+                        best_score = score
+                        best_slide = slide
                 elif sim >= self.text_jaccard_threshold and dist <= self.phash_threshold + 6:
-                    best_slide = slide
-                    best_dist = dist
+                    score = sim * 100.0 - dist
+                    if score > best_score:
+                        best_score = score
+                        best_slide = slide
+            else:
+                # 少字纯图页：仅当双方都少字且视觉指纹极近时才合并
+                if len(target_tokens) < 4 and len(slide.normalized_tokens) < 4:
+                    if dist <= min(4, self.phash_threshold):
+                        score = 50.0 - dist
+                        if score > best_score:
+                            best_score = score
+                            best_slide = slide
         return best_slide
 
     def register_observation(
@@ -317,7 +389,10 @@ class GlobalSlideDeduplicator:
         old_text = (slide.ocr_text or "").strip()
         if not new_text:
             return False
-        if len(new_text) < int(len(old_text) * _OCR_REFRESH_GROWTH):
+        delta = len(new_text) - len(old_text)
+        if delta < 4:
+            return False
+        if len(new_text) < int(len(old_text) * _OCR_REFRESH_GROWTH) and delta < _OCR_REFRESH_MIN_DELTA:
             return False
         if old_text:
             similarity = jaccard_similarity(

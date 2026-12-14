@@ -10,26 +10,55 @@ import numpy as np
 
 
 def _probe_dense_keyframes(video_path: Path, max_interval_sec: float = 5.5) -> bool:
-    """Quickly inspect packet headers (no decoding) to check if keyframes are frequent enough for NONKEY skipping."""
+    """Inspect packet headers at start/mid/late positions (no decoding) to verify keyframes stay dense."""
     try:
         import av  # type: ignore
+
+        def _sample_gaps_from(container: Any, stream: Any, tb: float, limit_pkts: int = 450, target_keys: int = 4) -> list[float]:
+            key_times: list[float] = []
+            for idx, pkt in enumerate(container.demux(stream)):
+                if pkt.is_keyframe and pkt.pts is not None and tb > 0:
+                    t = pkt.pts * tb
+                    if not key_times or t > key_times[-1]:
+                        key_times.append(t)
+                if len(key_times) >= target_keys or idx >= limit_pkts:
+                    break
+            return [key_times[i] - key_times[i - 1] for i in range(1, len(key_times))]
 
         with av.open(str(video_path)) as container:
             if not container.streams.video:
                 return False
             stream = container.streams.video[0]
             tb = float(stream.time_base) if stream.time_base else 0.0
-            key_times: list[float] = []
-            for idx, pkt in enumerate(container.demux(stream)):
-                if pkt.is_keyframe and pkt.pts is not None and tb > 0:
-                    key_times.append(pkt.pts * tb)
-                if len(key_times) >= 4 or idx >= 600:
-                    break
-            if len(key_times) < 2:
+            if tb <= 0:
                 return False
-            gaps = [key_times[i] - key_times[i - 1] for i in range(1, len(key_times))]
-            avg_gap = sum(gaps) / len(gaps)
-            return 0.1 <= avg_gap <= max_interval_sec
+
+            all_gaps = _sample_gaps_from(container, stream, tb, limit_pkts=600, target_keys=4)
+            if not all_gaps:
+                return False
+
+            dur_sec = 0.0
+            if stream.duration is not None:
+                dur_sec = float(stream.duration) * tb
+            elif container.duration is not None:
+                dur_sec = float(container.duration) / float(av.time_base)
+
+            # 对长视频抽查中段(40%)与后段(75%)，防止“前密后疏”在 NONKEY 模式下漏页
+            if dur_sec >= 120.0:
+                for ratio in (0.40, 0.75):
+                    try:
+                        target_pts = int((dur_sec * ratio) / tb)
+                        container.seek(target_pts, any_frame=False, backward=True, stream=stream)
+                        mid_gaps = _sample_gaps_from(container, stream, tb, limit_pkts=400, target_keys=3)
+                        if not mid_gaps:
+                            return False
+                        all_gaps.extend(mid_gaps)
+                    except Exception:
+                        return False
+
+            avg_gap = sum(all_gaps) / len(all_gaps)
+            max_gap = max(all_gaps)
+            return 0.1 <= avg_gap <= max_interval_sec and max_gap <= max_interval_sec * 1.6
     except Exception:
         return False
 

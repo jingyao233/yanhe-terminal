@@ -6,6 +6,7 @@ import json
 import re
 import threading
 import time
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
@@ -16,6 +17,7 @@ from yanhe_engine.pipeline.transcript_polish import (
     build_windows,
     estimate_window_tokens,
     is_plausible_proofread,
+    monotonic_fix,
     polish_segments,
     sanitize_model_output,
     sanitize_segment_times,
@@ -51,6 +53,39 @@ def anchors_monotonic(text: str) -> bool:
     """True when the ``[MM:SS]`` anchors in a note chunk never go backwards."""
     seconds = _anchor_seconds(text)
     return all(seconds[i] <= seconds[i + 1] for i in range(len(seconds) - 1))
+
+
+def repair_minor_anchor_inversions(text: str) -> str:
+    """Strip isolated backward-referencing ``[MM:SS]`` anchors (e.g. in summaries) so good notes don't fall back to raw transcripts."""
+    if not text or anchors_monotonic(text):
+        return text
+    matches = list(_ANCHOR_TIME_RE.finditer(text))
+    if len(matches) < 3:
+        return text
+    max_sec = -1
+    bad_indices: set[int] = set()
+    for idx, m in enumerate(matches):
+        sec = int(m.group(1)) * 60 + int(m.group(2))
+        if sec < max_sec:
+            bad_indices.add(idx)
+        else:
+            max_sec = sec
+    # 仅处理少数孤立回指（<=2处且不超过总数30%）；大段乱序仍交给重试/兜底
+    if not bad_indices or len(bad_indices) > 2 or (len(bad_indices) / len(matches)) > 0.30:
+        return text
+    pieces: list[str] = []
+    last_pos = 0
+    for idx, m in enumerate(matches):
+        pieces.append(text[last_pos : m.start()])
+        if idx in bad_indices:
+            # 去掉方括号变成纯文本时间引用，既保留可读性又不破坏锚点单调性
+            pieces.append(f"{m.group(1)}:{m.group(2)}")
+        else:
+            pieces.append(m.group(0))
+        last_pos = m.end()
+    pieces.append(text[last_pos:])
+    repaired = "".join(pieces)
+    return repaired if anchors_monotonic(repaired) else text
 
 
 def _anchor_seconds(text: str) -> list[int]:
@@ -101,6 +136,27 @@ def sanitize_fallback_chunk(text: str) -> str:
         return text
     blocks = [(_scrub_ocr_block(b) if b.startswith("[PPT_") else b) for b in text.split("\n\n")]
     return "\n\n".join(blocks).strip()
+
+
+def normalize_note_structure(md: str) -> str:
+    """Clean repetitive section summary headings ('本段小结') and collapse excess horizontal rules."""
+    if not md:
+        return md
+    lines = md.splitlines()
+    out: list[str] = []
+    summary_seen = 0
+    for ln in lines:
+        stripped = ln.strip()
+        if re.match(r"^#{2,4}\s*(?:本段小结|段落小结|本节小结)\s*$", stripped):
+            summary_seen += 1
+            # 保留文末或首次之外不再以章节标题形式重复刷屏，转为紧凑要点提示
+            if summary_seen > 1:
+                out.append("**小节要点**：")
+                continue
+        out.append(ln)
+    collapsed = re.sub(r"\n{3,}", "\n\n", "\n".join(out))
+    collapsed = re.sub(r"(?:\n---\s*){2,}", "\n\n---\n\n", collapsed)
+    return collapsed.strip()
 
 
 def reorder_chapters_monotonic(chapters: list[str]) -> tuple[list[str], int]:
@@ -522,6 +578,8 @@ class UnifiedModelHub:
                     fixes += len(pairs)
             report.glossary_fixes = fixes
 
+        if assembled:
+            assembled = monotonic_fix(assembled)
         report.segments_after = len(assembled)
         report.chars_out = sum(len(str(s.get("text", ""))) for s in assembled)
         with self._mode_lock:
@@ -726,19 +784,28 @@ class UnifiedModelHub:
         if not cleaned_segments:
             return []
 
-        # 1) 每句归属“那一刻屏幕上是哪一页”：覆盖它的窗口里取开始时间最晚的那个。
-        #    老师翻回旧页时新窗口开始得更晚，自然被选中——不需要单独判断“这是不是回看”。
+        # 1) 每句归属“那一刻屏幕上是哪一页”：用 bisect_right 按开始时间降序匹配，
+        #    老师翻回旧页时新窗口开始得更晚，倒序遇到的第一个覆盖窗口即为最晚窗口。
         owners: list[int | None] = [None] * len(cleaned_segments)
-        owner_start: list[float] = [float("-inf")] * len(cleaned_segments)
+        windows_flat: list[tuple[float, float, float, int]] = []
         for slide_idx, slide in enumerate(slides):
             for win in slide.get("segments") or []:
-                win_start = float(win.get("start_sec", 0.0))
-                lo, hi = win_start - 2.0, float(win.get("end_sec", 0.0)) + 2.0
-                for seg_idx, seg in enumerate(cleaned_segments):
-                    seg_t = float(seg.get("start", seg.get("start_sec", 0.0)))
-                    if lo <= seg_t <= hi and win_start > owner_start[seg_idx] + 1e-6:
-                        owners[seg_idx] = slide_idx
-                        owner_start[seg_idx] = win_start
+                ws = float(win.get("start_sec", 0.0))
+                lo = ws - 2.0
+                hi = float(win.get("end_sec", 0.0)) + 2.0
+                windows_flat.append((ws, lo, hi, slide_idx))
+        windows_flat.sort(key=lambda w: w[0])
+        win_starts = [w[0] for w in windows_flat]
+
+        for seg_idx, seg in enumerate(cleaned_segments):
+            seg_t = float(seg.get("start", seg.get("start_sec", 0.0)))
+            pos = bisect_right(win_starts, seg_t + 2.0) - 1
+            while pos >= 0:
+                _ws, lo, hi, s_idx = windows_flat[pos]
+                if lo <= seg_t <= hi:
+                    owners[seg_idx] = s_idx
+                    break
+                pos -= 1
 
         # 2) 沿时间轴走一遍：页变了 / 讲话中断 / 字数到顶，就切块。
         blocks: list[dict[str, Any]] = []
@@ -918,7 +985,8 @@ class UnifiedModelHub:
             candidate = ""
             try:
                 part_md = self._chat(map_system, part_user, max_tokens=2800, retries=2)
-                candidate = clean_note_markdown(part_md or "")
+                candidate = self._close_unclosed_fences(clean_note_markdown(part_md or ""))
+                candidate = repair_minor_anchor_inversions(candidate)
             except Exception:
                 candidate = ""
             if not candidate or not anchors_monotonic(candidate):
@@ -930,7 +998,8 @@ class UnifiedModelHub:
                         max_tokens=2800,
                         retries=1,
                     )
-                    retry_candidate = clean_note_markdown(retry_md or "")
+                    retry_candidate = self._close_unclosed_fences(clean_note_markdown(retry_md or ""))
+                    retry_candidate = repair_minor_anchor_inversions(retry_candidate)
                     if retry_candidate and anchors_monotonic(retry_candidate):
                         candidate = retry_candidate
                 except Exception:
@@ -980,7 +1049,8 @@ class UnifiedModelHub:
             candidate = ""
             try:
                 ch_md = self._chat(chapter_system, ch_user, max_tokens=4096, retries=2)
-                candidate = clean_note_markdown(ch_md or "")
+                candidate = self._close_unclosed_fences(clean_note_markdown(ch_md or ""))
+                candidate = repair_minor_anchor_inversions(candidate)
             except Exception:
                 candidate = ""
             if not candidate or not anchors_monotonic(candidate):
@@ -991,7 +1061,8 @@ class UnifiedModelHub:
                         max_tokens=4096,
                         retries=1,
                     )
-                    retry_candidate = clean_note_markdown(retry_md or "")
+                    retry_candidate = self._close_unclosed_fences(clean_note_markdown(retry_md or ""))
+                    retry_candidate = repair_minor_anchor_inversions(retry_candidate)
                     if retry_candidate and anchors_monotonic(retry_candidate):
                         candidate = retry_candidate
                 except Exception:
@@ -1031,7 +1102,7 @@ class UnifiedModelHub:
         try:
             ov = self._chat(system, overview_user, max_tokens=1400, retries=1)
             if ov and ov.strip():
-                overview_md = ov.strip()
+                overview_md = self._close_unclosed_fences(ov.strip())
         except Exception:
             pass
         # 最后一道保险：整篇按首句时间重排章节（只动顺序，不改文字），保证从头读到尾不倒流。
@@ -1044,7 +1115,7 @@ class UnifiedModelHub:
         )
 
         final_md = overview_md.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(refined_chapters)
-        return self._close_unclosed_fences(final_md)
+        return normalize_note_structure(self._close_unclosed_fences(final_md))
 
     @staticmethod
     def _close_unclosed_fences(md: str) -> str:
