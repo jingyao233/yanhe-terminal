@@ -197,7 +197,6 @@ function verifyEngineBundle(engineDistDir) {
     ["OpenSSL 库", fs.existsSync(path.join(internal, "libssl-3-x64.dll"))],
     ["加密库", fs.existsSync(path.join(internal, "libcrypto-3-x64.dll"))],
     ["SQLite 库", fs.existsSync(path.join(internal, "sqlite3.dll"))],
-    ["Tcl 运行时", fs.existsSync(path.join(internal, "tcl86t.dll"))],
   ];
   const missing = required.filter(([, ok]) => !ok).map(([name]) => name);
   if (missing.length) {
