@@ -99,12 +99,56 @@ def is_newer_version(remote_ver: str, local_ver: str) -> bool:
 def build_github_url(raw_url: str, mirror_prefix: str = "") -> str:
     """Prefix a GitHub download/raw URL with an optional mirror prefix."""
     prefix = mirror_prefix.strip()
-    # "auto" 是桌面端的自动选线标记；源码模式没有测速逻辑，按官方直连处理
     if not prefix or prefix == "auto":
         return raw_url
     if not prefix.endswith("/") and not raw_url.startswith("/"):
         prefix = prefix + "/"
     return f"{prefix}{raw_url}"
+
+
+_SOURCE_MIRROR_CANDIDATES: tuple[str, ...] = (
+    "https://ghfast.top/",
+    "https://gh-proxy.com/",
+    "https://githubproxy.cc/",
+    "",
+    "https://ghproxy.net/",
+)
+
+
+def _race_mirror_json(
+    raw_url: str,
+    preferred: str,
+    headers: dict[str, str],
+    timeout_sec: float = 5.0,
+) -> tuple[str, dict[str, Any] | None]:
+    """Probe mirror candidates concurrently and return `(winning_prefix, json_data)`."""
+    import httpx
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    wanted = preferred.strip()
+    candidates = [wanted] if (wanted and wanted != "auto") else list(_SOURCE_MIRROR_CANDIDATES)
+
+    def _try_one(prefix: str) -> tuple[str, dict[str, Any]]:
+        url = build_github_url(raw_url, prefix)
+        with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers=headers) as c:
+            r = c.get(url)
+            r.raise_for_status()
+            data = r.json()
+            if not isinstance(data, dict):
+                raise ValueError("invalid json")
+            return prefix, data
+
+    pool = ThreadPoolExecutor(max_workers=len(candidates))
+    try:
+        futs = [pool.submit(_try_one, p) for p in candidates]
+        for fut in as_completed(futs):
+            try:
+                return fut.result()
+            except Exception:
+                continue
+        return (wanted if wanted != "auto" else ""), None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 def is_protected_relpath(rel_posix: str) -> bool:
@@ -165,86 +209,80 @@ def check_source_update(
     }
 
     try:
-        with httpx.Client(timeout=12.0, follow_redirects=True, headers=headers) as client:
-            # 1) Prefer GitHub Releases latest
-            release_api = f"https://api.github.com/repos/{target_repo}/releases/latest"
-            resp = client.get(release_api)
-            if resp.status_code == 200:
-                rel = resp.json()
-                tag_name = str(rel.get("tag_name") or "").strip()
-                remote_ver = tag_name.lstrip("vV")
-                notes = str(rel.get("body") or "").strip() or "GitHub 正式发布版本更新"
-                zip_url = (
-                    f"https://github.com/{target_repo}/archive/refs/tags/{tag_name}.zip"
-                    if tag_name
-                    else f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip"
-                )
-                if remote_ver:
-                    has_update = is_newer_version(remote_ver, local_version)
-                    return {
-                        "ok": True,
-                        "configured": True,
-                        "source_type": "release",
-                        "repo": target_repo,
-                        "branch": target_branch,
-                        "local_version": local_version,
-                        "remote_version": remote_ver,
-                        "has_update": has_update,
-                        "release_notes": notes,
-                        "download_url": build_github_url(zip_url, mirror_prefix),
-                        "published_at": str(rel.get("published_at") or ""),
-                        "message": f"发现新版本 v{remote_ver}" if has_update else f"当前已是最新版本 (v{local_version})",
-                    }
+        # 1) Prefer GitHub Releases latest (quick 4s timeout so blocked api.github.com won't stall)
+        try:
+            with httpx.Client(timeout=4.0, follow_redirects=True, headers=headers) as client:
+                release_api = f"https://api.github.com/repos/{target_repo}/releases/latest"
+                resp = client.get(release_api)
+                if resp.status_code == 200:
+                    rel = resp.json()
+                    tag_name = str(rel.get("tag_name") or "").strip()
+                    remote_ver = tag_name.lstrip("vV")
+                    notes = str(rel.get("body") or "").strip() or "GitHub 正式发布版本更新"
+                    zip_url = (
+                        f"https://github.com/{target_repo}/archive/refs/tags/{tag_name}.zip"
+                        if tag_name
+                        else f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip"
+                    )
+                    if remote_ver:
+                        chosen_prefix, _ = _race_mirror_json(
+                            f"https://raw.githubusercontent.com/{target_repo}/{target_branch}/app/package.json",
+                            mirror_prefix,
+                            headers,
+                            timeout_sec=4.0,
+                        )
+                        has_update = is_newer_version(remote_ver, local_version)
+                        return {
+                            "ok": True,
+                            "configured": True,
+                            "source_type": "release",
+                            "repo": target_repo,
+                            "branch": target_branch,
+                            "local_version": local_version,
+                            "remote_version": remote_ver,
+                            "has_update": has_update,
+                            "release_notes": notes,
+                            "download_url": build_github_url(zip_url, chosen_prefix),
+                            "published_at": str(rel.get("published_at") or ""),
+                            "message": f"发现新版本 v{remote_ver}" if has_update else f"当前已是最新版本 (v{local_version})",
+                        }
+        except Exception:
+            pass
 
-            # 2) Fallback to branch app/package.json
-            raw_pkg_url = build_github_url(
-                f"https://raw.githubusercontent.com/{target_repo}/{target_branch}/app/package.json",
-                mirror_prefix,
+        # 2) Fallback to concurrent mirror race on branch app/package.json
+        raw_pkg_url = f"https://raw.githubusercontent.com/{target_repo}/{target_branch}/app/package.json"
+        best_prefix, remote_pkg = _race_mirror_json(raw_pkg_url, mirror_prefix, headers, timeout_sec=5.5)
+        if remote_pkg is not None:
+            remote_ver = str(remote_pkg.get("version") or local_version).strip().lstrip("vV")
+            has_update = is_newer_version(remote_ver, local_version)
+            zip_url = build_github_url(
+                f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip",
+                best_prefix,
             )
-            pkg_resp = client.get(raw_pkg_url)
-            if pkg_resp.status_code == 200:
-                remote_pkg = pkg_resp.json()
-                remote_ver = str(remote_pkg.get("version") or local_version).strip().lstrip("vV")
-                has_update = is_newer_version(remote_ver, local_version)
-                zip_url = build_github_url(
-                    f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip",
-                    mirror_prefix,
-                )
-                return {
-                    "ok": True,
-                    "configured": True,
-                    "source_type": "branch",
-                    "repo": target_repo,
-                    "branch": target_branch,
-                    "local_version": local_version,
-                    "remote_version": remote_ver,
-                    "has_update": has_update,
-                    "release_notes": f"来自 {target_branch} 分支的最新源码更新",
-                    "download_url": zip_url,
-                    "published_at": "",
-                    "message": f"发现新版本 v{remote_ver}" if has_update else f"当前已是最新版本 (v{local_version})",
-                }
-
-            if resp.status_code == 404 and pkg_resp.status_code == 404:
-                return {
-                    "ok": False,
-                    "configured": True,
-                    "local_version": local_version,
-                    "remote_version": local_version,
-                    "has_update": False,
-                    "repo": target_repo,
-                    "message": f"未找到仓库「{target_repo}」或分支「{target_branch}」，请检查仓库名是否正确且已设为公开。",
-                }
-
             return {
-                "ok": False,
+                "ok": True,
                 "configured": True,
-                "local_version": local_version,
-                "remote_version": local_version,
-                "has_update": False,
+                "source_type": "branch",
                 "repo": target_repo,
-                "message": f"GitHub 接口返回异常（状态码 {pkg_resp.status_code}），可尝试配置加速镜像后重试。",
+                "branch": target_branch,
+                "local_version": local_version,
+                "remote_version": remote_ver,
+                "has_update": has_update,
+                "release_notes": f"来自 {target_branch} 分支的最新源码更新",
+                "download_url": zip_url,
+                "published_at": "",
+                "message": f"发现新版本 v{remote_ver}" if has_update else f"当前已是最新版本 (v{local_version})",
             }
+
+        return {
+            "ok": False,
+            "configured": True,
+            "local_version": local_version,
+            "remote_version": local_version,
+            "has_update": False,
+            "repo": target_repo,
+            "message": f"无法连接 GitHub 及各加速镜像（仓库 {target_repo}），请检查网络或手动填写镜像前缀。",
+        }
     except httpx.TimeoutException:
         return {
             "ok": False,

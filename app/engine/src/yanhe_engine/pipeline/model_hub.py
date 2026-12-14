@@ -11,6 +11,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
+from yanhe_engine.kernel.cancel import check_cancelled
 from yanhe_engine.kernel.config import LlmPolicyConfig
 from yanhe_engine.pipeline.transcript_polish import (
     align_proofread_output,
@@ -26,10 +27,10 @@ from yanhe_engine.pipeline.transcript_polish import (
 )
 
 _PRESET_PROMPTS = {
-    "detailed": "输出详尽、结构化的课堂学习笔记，保留推导逻辑、核心概念、例题思路与口头考点。",
-    "exam": "以考前复习提纲形式整理，突出高频考点、易错点、概念对比与结论。",
-    "formula": "聚焦数学/物理公式推导与定理条件，所有公式必须使用标准 LaTeX（$...$ 或 $$...$$）。",
-    "code": "聚焦算法流程、数据结构、实验代码与工程实现细节，附带关键伪代码或代码片段。",
+    "detailed": "【风格：详尽实录】输出详尽、结构化的课堂学习笔记，完整保留推导逻辑、核心概念、例题思路、课堂案例与口头考点。",
+    "exam": "【风格：考前提纲】以考前冲刺复习提纲形式整理，语言高度凝练，删减冗余铺垫，突出必背结论、高频考点、易错辨析与对比表格。",
+    "formula": "【风格：公式推导】聚焦数学/物理/工程公式的严密推导、假设条件、变量物理意义与边界限制，所有公式必须使用标准 LaTeX（$...$ 或 $$...$$）。",
+    "code": "【风格：实验代码】聚焦算法流程、数据结构、实验步骤、关键代码/伪代码、时间空间复杂度与工程避坑细节。",
 }
 
 # Provider-specific switches that suppress chain-of-thought tokens.  Reasoning models otherwise
@@ -327,12 +328,57 @@ def _is_param_rejection(exc: Exception) -> bool:
 class UnifiedModelHub:
     """Centralized OpenAI-compatible client with token-saving minimal context & local fallbacks."""
 
-    def __init__(self, policy: LlmPolicyConfig, api_key: str) -> None:
+    def __init__(
+        self,
+        policy: LlmPolicyConfig,
+        api_key: str,
+        *,
+        cancel_event: threading.Event | None = None,
+    ) -> None:
         self.policy = policy
         self.api_key = api_key.strip()
+        self.cancel_event = cancel_event
         self._client: Any = None
         self._thinking_mode: str | None = None
         self._mode_lock = threading.Lock()
+        self._usage_lock = threading.Lock()
+        self._usage_calls = 0
+        self._usage_prompt_tokens = 0
+        self._usage_completion_tokens = 0
+        self._usage_cache_hit_tokens = 0
+        self._usage_estimated = False
+
+    def _record_usage(self, resp: Any, fallback_in_chars: int, fallback_out_chars: int) -> None:
+        usage = getattr(resp, "usage", None)
+        p_tok = getattr(usage, "prompt_tokens", None) if usage is not None else None
+        c_tok = getattr(usage, "completion_tokens", None) if usage is not None else None
+        hit_tok = getattr(usage, "prompt_cache_hit_tokens", None) if usage is not None else None
+        est = p_tok is None or c_tok is None
+        in_tok = int(p_tok) if p_tok is not None else max(1, int(fallback_in_chars / 1.4))
+        out_tok = int(c_tok) if c_tok is not None else max(0, int(fallback_out_chars / 1.4))
+        cache_tok = int(hit_tok) if hit_tok is not None else 0
+        with self._usage_lock:
+            self._usage_calls += 1
+            self._usage_prompt_tokens += in_tok
+            self._usage_completion_tokens += out_tok
+            self._usage_cache_hit_tokens += cache_tok
+            if est:
+                self._usage_estimated = True
+
+    def get_usage_summary(self) -> dict[str, Any]:
+        """Return accumulated LLM token usage and estimated RMB cost for this hub instance."""
+        from yanhe_engine.kernel.study_tools import calculate_llm_cost_rmb
+
+        with self._usage_lock:
+            calls = self._usage_calls
+            p_tok = self._usage_prompt_tokens
+            c_tok = self._usage_completion_tokens
+            hit_tok = self._usage_cache_hit_tokens
+            est = self._usage_estimated
+        summary = calculate_llm_cost_rmb(self.policy.model, p_tok, c_tok, hit_tok)
+        summary["calls"] = calls
+        summary["is_estimated"] = est
+        return summary
 
     @property
     def is_ready(self) -> bool:
@@ -386,6 +432,7 @@ class UnifiedModelHub:
         for mode in modes:
             kwargs = self._variant_kwargs(mode)
             for attempt in range(retries + 1):
+                check_cancelled(self.cancel_event)
                 try:
                     resp = client.chat.completions.create(
                         model=self.policy.model,
@@ -402,6 +449,7 @@ class UnifiedModelHub:
                     if _is_param_rejection(exc):
                         break  # this field is unsupported -> next variant
                     if attempt < retries:
+                        check_cancelled(self.cancel_event)
                         time.sleep(1.5 * (attempt + 1))
                         continue
                     break
@@ -409,6 +457,7 @@ class UnifiedModelHub:
                 choice = resp.choices[0]
                 text = (choice.message.content or "").strip()
                 finish_reason = str(getattr(choice, "finish_reason", "") or "")
+                self._record_usage(resp, len(system) + len(user), len(text))
                 if text:
                     with self._mode_lock:
                         self._thinking_mode = mode
@@ -947,7 +996,8 @@ class UnifiedModelHub:
                 return None
 
         map_system = (
-            "你是大学课堂笔记分块提炼助手。请将本时间段的 PPT 与讲解实录提炼为重点清晰、层次分明的 Markdown 要点：\n"
+            f"你是大学课堂笔记分块提炼助手。请严格遵循以下输出风格：{preset_guide}\n"
+            "请将本时间段的 PPT 与讲解实录提炼为重点清晰、层次分明的 Markdown 要点：\n"
             "- 过滤纯生活琐事与口头禅，突出核心定义、推导步骤、对比关系与课堂案例点睛；\n"
             "- **同时间段交叉印证与联想**：将同一时间段 PPT 上的关键术语/公式与老师口述的直觉解释、案例或略讲点串联起来，顺带修正口述中可能残留的近音误识；\n"
             "- 核心概念用 `**加粗**`，推导步骤用 `1. 2. 3.`，易混概念用 Markdown 表格，考点提醒用 `> [!IMPORTANT]`，公式用标准 LaTeX；\n"
@@ -1263,7 +1313,7 @@ class UnifiedModelHub:
             "你是大学课程教务与学习规划助手。请从提供的课件 PPT、课堂录音或通知截图文字中，精准提炼真实的"
             "【作业/实验/论文/大作业 DDL】、【课程考核方式与成绩占比】、【期中/期末/小测/答辩安排】。\n"
             "必须遵守：\n"
-            "1. 严格剔除纯课堂知识点讲解废话（例如“大家复习一下上节课公式”“今天来看这个实验现象”绝不是 DDL 或考试）；\n"
+            "1. 严格剔除纯课堂知识点讲解或学术概念中的干扰词（例如“实验原理/实验现象/该论文提出/某作业调度算法/第X周学过的内容”绝不是 DDL 或考核任务！只提取老师**明确布置给学生的待办任务、成绩构成比例或真实考试安排**）；\n"
             "2. 只输出 JSON 数组，不要输出任何额外文字或代码块标记；\n"
             "3. 每项字段格式：\n"
             '   {"kind": "ddl|grading|exam", "title": "精炼标题(4~24字)", '

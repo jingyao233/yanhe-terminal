@@ -263,9 +263,16 @@ function getActiveUiOverride(): { indexHtml: string; version: string; baseHash: 
 }
 
 const AUTO_MIRROR = "auto";
-// 实测排序：ghfast 最快，直连次之，ghproxy 偏慢
-const MIRROR_CANDIDATES = ["https://ghfast.top/", "", "https://ghproxy.net/"];
+// 并发抢答镜像池：ghfast.top、gh-proxy.com、githubproxy.cc、官方直连、ghproxy.net 兜底
+const MIRROR_CANDIDATES = [
+  "https://ghfast.top/",
+  "https://gh-proxy.com/",
+  "https://githubproxy.cc/",
+  "",
+  "https://ghproxy.net/",
+];
 const mirrorSpeedCache = new Map<string, string>();
+let lastHealthyMirror: string | null = null;
 
 function applyMirrorPrefix(rawUrl: string, mirrorPrefix?: string): string {
   const prefix = (mirrorPrefix || "").trim();
@@ -274,10 +281,10 @@ function applyMirrorPrefix(rawUrl: string, mirrorPrefix?: string): string {
   return `${normalized}${rawUrl}`;
 }
 
-async function probeMirrorSpeed(rawUrl: string, prefix: string): Promise<number> {
+async function probeMirrorSpeed(rawUrl: string, prefix: string, timeoutMs = 3500): Promise<number> {
   const started = Date.now();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), {
       headers: { Range: "bytes=0-262143", "User-Agent": "yanhe-mirror-probe" },
@@ -290,10 +297,10 @@ async function probeMirrorSpeed(rawUrl: string, prefix: string): Promise<number>
       const { done, value } = await reader.read();
       if (done) break;
       got += value?.length || 0;
-      if (got >= 262144) break;
+      if (got >= 131072) break;
     }
-    const seconds = Math.max(0.15, (Date.now() - started) / 1000);
-    return got / seconds;
+    const seconds = Math.max(0.08, (Date.now() - started) / 1000);
+    return got > 0 ? got / seconds : 1024 / seconds;
   } catch {
     return 0;
   } finally {
@@ -302,28 +309,94 @@ async function probeMirrorSpeed(rawUrl: string, prefix: string): Promise<number>
 }
 
 async function resolveMirrorPrefix(rawUrl: string, preferred?: string): Promise<string> {
-  // 用户明确选了某条线路就照办；选「自动」则实测挑最快，并按 URL 缓存结果
+  // 用户明确选了某条线路就照办；选「自动」则并发实测挑最快，总耗时 <= 3.5s
   const wanted = (preferred || "").trim();
   if (wanted && wanted !== AUTO_MIRROR) return wanted;
   const cached = mirrorSpeedCache.get(rawUrl);
   if (cached !== undefined) return cached;
-  let bestPrefix = "";
+
+  const probes = await Promise.all(
+    MIRROR_CANDIDATES.map(async (prefix) => ({
+      prefix,
+      speed: await probeMirrorSpeed(rawUrl, prefix, 3500),
+    }))
+  );
+  let bestPrefix = lastHealthyMirror ?? "";
   let bestSpeed = 0;
-  for (const prefix of MIRROR_CANDIDATES) {
-    const speed = await probeMirrorSpeed(rawUrl, prefix);
-    if (speed > bestSpeed) {
-      bestSpeed = speed;
-      bestPrefix = prefix;
+  for (const item of probes) {
+    if (item.speed > bestSpeed) {
+      bestSpeed = item.speed;
+      bestPrefix = item.prefix;
     }
   }
-  mirrorSpeedCache.set(rawUrl, bestPrefix);
+  if (bestSpeed > 0) {
+    mirrorSpeedCache.set(rawUrl, bestPrefix);
+    lastHealthyMirror = bestPrefix;
+  }
   sendGpuEvent({
     type: "mirror",
-    message: bestPrefix
-      ? `已自动选择最快镜像线路（${Math.round(bestSpeed / 1024)} KB/s）`
-      : "各线路均不理想，已使用默认线路",
+    message: bestSpeed > 0
+      ? `已并发选出最快线路（${bestPrefix || "官方直连"} · ${Math.round(bestSpeed / 1024)} KB/s）`
+      : "各线路测速均不理想，已使用默认线路",
   });
   return bestPrefix;
+}
+
+async function raceFetchWithMirrors(
+  rawUrl: string,
+  preferred?: string,
+  timeoutMs = 5500
+): Promise<{ resp: Response; prefix: string } | null> {
+  const wanted = (preferred || "").trim();
+  const candidates =
+    wanted && wanted !== AUTO_MIRROR
+      ? [wanted]
+      : Array.from(new Set([...(lastHealthyMirror !== null ? [lastHealthyMirror] : []), ...MIRROR_CANDIDATES]));
+
+  if (candidates.length === 1) {
+    try {
+      const resp = await fetch(applyMirrorPrefix(rawUrl, candidates[0]), {
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: { "User-Agent": "yanhe-terminal-updater" },
+      });
+      if (resp.ok) {
+        lastHealthyMirror = candidates[0];
+        return { resp, prefix: candidates[0] };
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  const controllers = candidates.map(() => new AbortController());
+  const timer = setTimeout(() => {
+    for (const c of controllers) c.abort();
+  }, timeoutMs);
+
+  try {
+    const winner = await Promise.any(
+      candidates.map(async (prefix, i) => {
+        const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), {
+          signal: controllers[i].signal,
+          headers: { "User-Agent": "yanhe-terminal-updater" },
+        });
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
+        return { resp, prefix, idx: i };
+      })
+    );
+    controllers.forEach((c, i) => {
+      if (i !== winner.idx) c.abort();
+    });
+    lastHealthyMirror = winner.prefix;
+    return { resp: winner.resp, prefix: winner.prefix };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function fetchWithMirrorFallback(
@@ -331,13 +404,15 @@ async function fetchWithMirrorFallback(
   preferred: string | undefined,
   init: RequestInit = {}
 ): Promise<Response | null> {
-  // 先按用户选择（或自动测速）挑一条线，失败再依次尝试其余线路
   const chosen = await resolveMirrorPrefix(rawUrl, preferred);
-  const order = Array.from(new Set([chosen, "", "https://ghfast.top/", "https://ghproxy.net/"]));
+  const order = Array.from(new Set([chosen, ...MIRROR_CANDIDATES]));
   for (const prefix of order) {
     try {
       const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), init);
-      if (resp.ok) return resp;
+      if (resp.ok) {
+        lastHealthyMirror = prefix;
+        return resp;
+      }
     } catch {
       // 换下一条线路重试
     }
@@ -427,13 +502,14 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
   const { owner, repoName } = parseRepoSlug(repo);
   const localBaseHash = getLocalBaseHash();
 
-  // 1. Try lightweight UI-bundle fast path first
+  // 1. Try lightweight UI-bundle fast path first (parallel mirror race <= 5.5s)
+  let fastPrefix: string | undefined =
+    mirrorPrefix && mirrorPrefix !== AUTO_MIRROR ? mirrorPrefix : undefined;
   try {
     const rawManifestUrl = `https://github.com/${owner}/${repoName}/releases/latest/download/ui-bundle.json`;
-    const resp = await fetchWithMirrorFallback(rawManifestUrl, mirrorPrefix, {
-      signal: AbortSignal.timeout(12000),
-      headers: { "User-Agent": "yanhe-terminal-updater" },
-    });
+    const raced = await raceFetchWithMirrors(rawManifestUrl, mirrorPrefix, 5500);
+    const resp = raced?.resp ?? null;
+    if (raced) fastPrefix = raced.prefix;
     if (resp && resp.ok) {
       const manifest = (await resp.json()) as {
         version?: string;
@@ -485,10 +561,14 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
     // Fall through to full installer check if ui-bundle.json is unavailable
   }
 
-  // 2. Fallback to full installer via electron-updater (also supports mirror prefix)
+  // 2. Fallback to full installer via electron-updater (parallel probe latest.yml + hard 12s timeout)
   try {
     const baseReleaseUrl = `https://github.com/${owner}/${repoName}/releases/latest/download`;
-    const resolvedPrefix = await resolveMirrorPrefix(baseReleaseUrl, mirrorPrefix);
+    let resolvedPrefix = fastPrefix;
+    if (resolvedPrefix === undefined) {
+      const ymlRace = await raceFetchWithMirrors(`${baseReleaseUrl}/latest.yml`, mirrorPrefix, 5500);
+      resolvedPrefix = ymlRace?.prefix ?? "";
+    }
     if (resolvedPrefix && resolvedPrefix.trim()) {
       autoUpdater.setFeedURL({
         provider: "generic",
@@ -497,7 +577,12 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
     } else {
       autoUpdater.setFeedURL({ provider: "github", owner, repo: repoName });
     }
-    const res = await autoUpdater.checkForUpdates();
+    const res = await Promise.race([
+      autoUpdater.checkForUpdates(),
+      new Promise<never>((_resolve, reject) =>
+        setTimeout(() => reject(new Error("连接 GitHub 检查更新超时，请在设置中切换加速镜像后重试")), 12000)
+      ),
+    ]);
     const remoteVer = res?.updateInfo?.version || localVersion;
     const hasUpdate = Boolean(res?.updateInfo && remoteVer !== localVersion);
     const notesRaw = res?.updateInfo?.releaseNotes;

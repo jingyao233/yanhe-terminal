@@ -857,11 +857,15 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                     title={activeSession?.skip_reason || activeSession?.meta?.skip_reason || ""}
                     className="border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-500"
                   >
-                    ● 空课 · 已跳过
+                    ○ SKIP // 空课已拦截
+                  </span>
+                ) : activeSession?.interrupted || activeSession?.meta?.status === "interrupted" ? (
+                  <span className="border border-sky-500/60 bg-sky-500/10 px-2 py-0.5 font-bold text-sky-500">
+                    ◐ PAUSE // 断点可续跑
                   </span>
                 ) : (
                   <span className={activeSession?.has_notes ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
-                    {activeSession?.has_notes ? "● 已生成 AI 笔记" : "○ 待处理"}
+                    {activeSession?.has_notes ? "● 已归档笔记" : "○ 待解析"}
                   </span>
                 )}
                 {activeSession?.has_media && (
@@ -881,31 +885,28 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                     <span className="absolute bottom-0 left-0 h-px w-full bg-[var(--rl-accent)] transition-transform duration-200 group-hover:scale-x-105" />
                   </button>
 
-                  {(activeSession.has_media ||
-                    activeSession.session_id ||
-                    activeSession.meta?.session_id ||
-                    activeSession.has_notes) && (
-                    <button
-                      onClick={() =>
-                        onResumeSession(
-                          activeSession.path,
-                          primaryTitle,
-                          activeSession.skipped_empty || activeSession.meta?.skipped_empty
-                            ? { forceRun: true, mode: "full" }
-                            : { mode: "full" }
-                        )
-                      }
-                      className={`text-xs font-light hover:underline ${
+                  <button
+                    onClick={() =>
+                      onResumeSession(
+                        activeSession.path,
+                        primaryTitle,
                         activeSession.skipped_empty || activeSession.meta?.skipped_empty
-                          ? "font-medium text-amber-500"
-                          : "text-[var(--rl-accent)]"
-                      }`}
-                    >
-                      {activeSession.skipped_empty || activeSession.meta?.skipped_empty
-                        ? "强制识别"
+                          ? { forceRun: true, mode: "full" }
+                          : { mode: "full" }
+                      )
+                    }
+                    className={`text-xs font-light hover:underline ${
+                      activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                        ? "font-medium text-amber-500"
+                        : "text-[var(--rl-accent)]"
+                    }`}
+                  >
+                    {activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                      ? "强制解析"
+                      : activeSession.interrupted || activeSession.meta?.status === "interrupted"
+                        ? "继续处理"
                         : "重跑流程"}
-                    </button>
-                  )}
+                  </button>
 
                   <button
                     onClick={() => {

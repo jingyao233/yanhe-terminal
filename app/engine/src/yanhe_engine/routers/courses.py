@@ -352,3 +352,35 @@ def api_course_mindmap(body: dict[str, Any]) -> dict[str, Any]:
     hub = UnifiedModelHub(cfg.llm, ctx.secret_store.get_llm_api_key())
     tree = build_course_mindmap(cdir, hub=hub, refresh=refresh)
     return {"course_dir": str(cdir), "tree": tree}
+
+
+@router.get("/api/slides/annotations")
+def api_get_slide_annotations(session_dir: str) -> dict[str, Any]:
+    from yanhe_engine.kernel.jsonio import load_json_or
+
+    sdir = ctx.assert_in_root(session_dir)
+    ann_file = sdir / "slides" / "annotations.json"
+    data = load_json_or(ann_file, {}) if ann_file.exists() else {}
+    return {"session_dir": str(sdir), "annotations": data if isinstance(data, dict) else {}}
+
+
+@router.post("/api/slides/annotations")
+def api_save_slide_annotation(body: dict[str, Any]) -> dict[str, Any]:
+    from yanhe_engine.kernel.jsonio import load_json_or
+
+    sdir = ctx.assert_in_root(str(body.get("session_dir", "")))
+    slide_id = str(body.get("slide_id", "")).strip()
+    if not slide_id:
+        raise HTTPException(status_code=400, detail="缺少 slide_id")
+    data_url = str(body.get("data_url") or "").strip()
+    ann_file = sdir / "slides" / "annotations.json"
+    ann_file.parent.mkdir(parents=True, exist_ok=True)
+    current = load_json_or(ann_file, {}) if ann_file.exists() else {}
+    if not isinstance(current, dict):
+        current = {}
+    if data_url:
+        current[slide_id] = data_url
+    else:
+        current.pop(slide_id, None)
+    ann_file.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
+    return {"status": "saved", "slide_id": slide_id, "count": len(current)}

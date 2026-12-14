@@ -552,12 +552,12 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                               body: JSON.stringify({ course_dir: activeCourse.path, terms: glossaryMap }),
                             });
                             if (res.ok) {
-                              setGlossaryMsg("已保存！下次校对或生成笔记时将自动生效。");
+                              setGlossaryMsg("SYNCED // 术语表已同步，将在下次校对与生成时生效");
                             } else {
-                              setGlossaryMsg("保存术语表失败，请检查引擎状态。");
+                              setGlossaryMsg("FAULT // 术语表同步失败，请检查引擎状态");
                             }
                           } catch {
-                            setGlossaryMsg("无法连接引擎保存术语表。");
+                            setGlossaryMsg("FAULT // 引擎离线，无法同步术语表");
                           } finally {
                             setGlossaryBusy(false);
                           }
@@ -590,25 +590,19 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
 
             {onResumeSession && sessionDetail && (
               <div ref={rerunRef} className="relative">
-                <button
-                  type="button"
-                  onClick={() => setRerunOpen((v) => !v)}
-                  className={`flex items-center gap-1.5 border px-3 py-1.5 transition-colors ${
-                    activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
-                      ? "border-amber-500/70 bg-amber-500/10 font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
-                      : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-                  }`}
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
-                  <span>
-                    {activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty ? "强制重跑" : "重跑"}
-                  </span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 text-[var(--rl-muted)] transition-transform duration-200 ${
-                      rerunOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
+                <TechTooltip compact label="流程重算">
+                  <button
+                    type="button"
+                    onClick={() => setRerunOpen((v) => !v)}
+                    className={`flex h-8 w-8 items-center justify-center border transition-colors ${
+                      activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
+                        ? "border-amber-500/70 bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-black"
+                        : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
                     }`}
-                  />
-                </button>
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                  </button>
+                </TechTooltip>
                 <AnimatePresence>
                   {rerunOpen && (
                     <motion.div
@@ -629,9 +623,9 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                               { forceRun: true, mode: "full" }
                             );
                           }}
-                          className="mb-1 flex w-full items-center gap-2 border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-left text-xs font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
+                          className="mb-1 flex w-full items-center gap-2 border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-left font-mono-tech text-[11px] font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
                         >
-                          <RotateCcw className="h-3.5 w-3.5" /> 强制完整识别（忽略空课）
+                          <RotateCcw className="h-3.5 w-3.5" /> FORCE // 强制全量解析
                         </button>
                       )}
                       <button
@@ -644,9 +638,9 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                             { forceRun: true, mode: "full" }
                           );
                         }}
-                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
                       >
-                        <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" /> 重跑完整流程
+                        <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" /> REBUILD // 重新完整解析
                       </button>
                       <button
                         type="button"
@@ -658,9 +652,9 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                             { mode: "notes_only" }
                           );
                         }}
-                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
                       >
-                        <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 仅重做 AI 笔记
+                        <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> NOTES // 仅重构 AI 笔记
                       </button>
                     </motion.div>
                   )}

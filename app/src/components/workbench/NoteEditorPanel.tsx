@@ -14,6 +14,8 @@ interface NoteEditorPanelProps {
   expanded?: boolean;
   onToggleExpand?: () => void;
   slides?: SessionDetail["slides"];
+  linkedTimeSec?: number;
+  syncPulse?: number;
   syncScroll?: boolean;
   scrollSyncTarget?: ScrollSyncTarget | null;
   totalDurationSec?: number;
@@ -38,6 +40,8 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   expanded = false,
   onToggleExpand,
   slides = [],
+  linkedTimeSec = 0,
+  syncPulse = 0,
   syncScroll = false,
   scrollSyncTarget = null,
   totalDurationSec = 0,
@@ -159,6 +163,45 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       }, 60);
     }
   };
+
+  useEffect(() => {
+    if (syncPulse <= 0 || noteMode === "edit") return;
+    const container = previewScrollRef.current;
+    if (!container) return;
+    ignoreScrollUntilRef.current = Date.now() + 1400;
+    const buttons = Array.from(
+      container.querySelectorAll<HTMLButtonElement>("button[data-seek-sec]")
+    );
+    let bestBtn: HTMLButtonElement | null = null;
+    let bestDiff = Infinity;
+    for (const btn of buttons) {
+      const secAttr = btn.getAttribute("data-seek-sec");
+      if (secAttr === null) continue;
+      const sec = Number(secAttr);
+      if (!Number.isFinite(sec)) continue;
+      const diff = Math.abs(sec - linkedTimeSec);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestBtn = btn;
+      }
+    }
+    if (bestBtn && bestDiff <= 600) {
+      const cRect = container.getBoundingClientRect();
+      const bRect = bestBtn.getBoundingClientRect();
+      const targetTop =
+        container.scrollTop + (bRect.top - cRect.top) - container.clientHeight / 2 + bRect.height / 2;
+      container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      bestBtn.classList.add("ring-2", "ring-[var(--rl-accent)]");
+      const highlighted = bestBtn;
+      window.setTimeout(() => {
+        highlighted.classList.remove("ring-2", "ring-[var(--rl-accent)]");
+      }, 1200);
+    } else if (totalDurationSec > 0) {
+      const ratio = Math.min(1, Math.max(0, linkedTimeSec / totalDurationSec));
+      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      container.scrollTo({ top: maxTop * ratio, behavior: "smooth" });
+    }
+  }, [syncPulse, linkedTimeSec]);
 
   useEffect(() => {
     if (!syncScroll || !scrollSyncTarget || scrollSyncTarget.source === "editor") return;

@@ -1,6 +1,6 @@
 {
   "name": "yanhe-terminal",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "private": true,
   "description": "延河终端 — 课程录播转写与 AI 笔记桌面工作台",
   "author": "景曜 <jingyao23333@163.com>",
@@ -79,6 +79,7 @@
     "katex": "^0.19.1",
     "lucide-react": "^0.475.0",
     "mermaid": "^12.4.1",
+    "mind-elixir": "^6.0.3",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "three": "^0.187.0"

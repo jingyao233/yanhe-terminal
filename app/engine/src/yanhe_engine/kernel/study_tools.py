@@ -14,28 +14,62 @@ import uuid
 from yanhe_engine.kernel.jsonio import load_json_or
 
 
+_LLM_RATES_RMB_PER_1M: list[tuple[str, tuple[float, float]]] = [
+    ("deepseek-chat", (2.00, 8.00)),
+    ("deepseek-reasoner", (4.00, 16.00)),
+    ("qwen3.5-flash", (0.20, 2.00)),
+    ("qwen3.5-plus", (0.80, 4.80)),
+    ("qwen3-vl-plus", (1.00, 10.00)),
+    ("qwen-turbo", (0.30, 0.60)),
+    ("qwen-plus", (0.80, 2.00)),
+    ("qwen-max", (2.40, 9.60)),
+    ("glm-4-flash", (0.00, 0.00)),
+    ("glm-4-plus", (5.00, 5.00)),
+    ("kimi", (2.00, 10.00)),
+    ("moonshot", (2.00, 10.00)),
+    ("gemini-2.5-flash", (1.10, 4.40)),
+    ("gemini-2.5-pro", (9.00, 72.00)),
+    ("gpt-4o-mini", (1.10, 4.40)),
+    ("gpt-4o", (18.00, 72.00)),
+]
+
+
+def calculate_llm_cost_rmb(
+    model: str,
+    input_tokens: int,
+    output_tokens: int,
+    cache_hit_tokens: int = 0,
+) -> dict[str, Any]:
+    """Calculate RMB cost from actual/estimated token counts using unified model pricing."""
+    norm = (model or "").strip().lower()
+    in_rate, out_rate = (0.80, 3.20)
+    matched = False
+    for prefix, rates in _LLM_RATES_RMB_PER_1M:
+        if norm == prefix or norm.startswith(prefix):
+            in_rate, out_rate = rates
+            matched = True
+            break
+
+    billable_in = max(0, input_tokens - max(0, cache_hit_tokens)) + max(0, cache_hit_tokens) * 0.2
+    cost_rmb = (billable_in / 1_000_000) * in_rate + (max(0, output_tokens) / 1_000_000) * out_rate
+    return {
+        "model": model,
+        "input_tokens": int(max(0, input_tokens)),
+        "output_tokens": int(max(0, output_tokens)),
+        "cache_hit_tokens": int(max(0, cache_hit_tokens)),
+        "total_tokens": int(max(0, input_tokens) + max(0, output_tokens)),
+        "estimated_cost_rmb": round(cost_rmb, 5),
+        "rate_known": matched,
+    }
+
+
 def estimate_llm_cost(text: str, model: str = "qwen3.5-flash") -> dict[str, Any]:
     """Estimate input/output tokens and RMB cost for a note generation or refinement call (E07)."""
     char_count = len(text or "")
     # Rough Chinese/mixed token heuristic (~1.35 chars per token)
     input_tokens = max(100, int(char_count / 1.35))
     output_tokens = max(200, int(input_tokens * 0.45))
-
-    # Active pricing (RMB per 1M tokens)
-    rates = {
-        "qwen3.5-flash": (0.20, 2.00),
-        "qwen3.5-plus": (0.80, 4.80),
-        "qwen3-vl-plus": (1.00, 10.00),
-        "glm-4-flash": (0.00, 0.00),
-    }
-    in_rate, out_rate = rates.get(model, (0.50, 2.50))
-    cost_rmb = (input_tokens / 1_000_000) * in_rate + (output_tokens / 1_000_000) * out_rate
-    return {
-        "model": model,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "estimated_cost_rmb": round(cost_rmb, 5),
-    }
+    return calculate_llm_cost_rmb(model, input_tokens, output_tokens)
 
 
 def generate_study_pack_local(session_dir: Path, notes_md: str) -> dict[str, Any]:

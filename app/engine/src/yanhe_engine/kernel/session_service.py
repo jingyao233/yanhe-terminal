@@ -95,12 +95,10 @@ def move_session_to_course(session_dir: str, target_course: str) -> dict[str, An
 
     meta_file = dest / "meta.json"
     if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        meta = load_json_or(meta_file, {})
+        if isinstance(meta, dict):
             meta["course_name"] = dest_course_dir.name
             meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
     return {"status": "moved", "session_dir": str(dest), "course_name": dest_course_dir.name}
 
 
@@ -127,12 +125,10 @@ def rename_course_directory(course_dir: str, new_name: str) -> dict[str, Any]:
             continue
         meta_file = sess_dir / "meta.json"
         if meta_file.exists():
-            try:
-                meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta = load_json_or(meta_file, {})
+            if isinstance(meta, dict):
                 meta["course_name"] = safe_name
                 meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
-            except Exception:
-                pass
 
     old_key = f"{semester}/{old_name}"
     new_key = f"{semester}/{safe_name}"
@@ -177,26 +173,21 @@ def rename_session_directory(session_dir: str, new_label: str) -> dict[str, Any]
     target.rename(dest)
 
     meta_file = dest / "meta.json"
-    meta: dict[str, Any] = {}
-    if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
-        except Exception:
-            meta = {}
+    meta: dict[str, Any] = load_json_or(meta_file, {}) if meta_file.exists() else {}
+    if not isinstance(meta, dict):
+        meta = {}
     meta["primary_title"] = raw_label
     meta["time_slot"] = raw_label
     meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
 
     course_meta_file = dest.parent / "course.json"
     if course_meta_file.exists():
-        try:
-            course_meta = json.loads(course_meta_file.read_text(encoding="utf-8"))
+        course_meta = load_json_or(course_meta_file, {})
+        if isinstance(course_meta, dict):
             sess_order = course_meta.get("session_order")
             if isinstance(sess_order, list):
                 course_meta["session_order"] = [safe_label if x == old_label else x for x in sess_order]
                 course_meta_file.write_text(json.dumps(course_meta, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception:
-            pass
 
     return {
         "status": "renamed",
@@ -224,12 +215,9 @@ def reorder_course_sessions(course_dir: str, ordered_labels: list[str]) -> dict[
     if not target.is_dir():
         raise HTTPException(status_code=404, detail="课程目录不存在")
     course_meta_file = target / "course.json"
-    course_meta: dict[str, Any] = {}
-    if course_meta_file.exists():
-        try:
-            course_meta = json.loads(course_meta_file.read_text(encoding="utf-8"))
-        except Exception:
-            course_meta = {}
+    course_meta: dict[str, Any] = load_json_or(course_meta_file, {}) if course_meta_file.exists() else {}
+    if not isinstance(course_meta, dict):
+        course_meta = {}
     cleaned = [str(x).strip() for x in ordered_labels if str(x).strip()]
     course_meta["session_order"] = cleaned
     course_meta_file.write_text(json.dumps(course_meta, indent=2, ensure_ascii=False), encoding="utf-8")

@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
+from yanhe_engine.kernel.cancel import check_cancelled
 from yanhe_engine.plugins.yanhe_stage0.config import is_placeholder_secret, load_config
 from yanhe_engine.plugins.yanhe_stage0.media import (
     detect_audio_loudness,
@@ -641,6 +642,7 @@ def download_and_rewrite_hls(
     token: str | None = None,
     refresh_video_token: Callable[[], str | None] | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> HlsDownloadResult:
     """Download an AES-128 HLS playlist, keys, init maps, and segments concurrently."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -747,6 +749,7 @@ def download_and_rewrite_hls(
 
     def _download_one(item: tuple[str, Path]) -> None:
         nonlocal active_video_token
+        check_cancelled(cancel_event)
         asset_url, dest_path = item
         with token_lock:
             vtok = active_video_token
@@ -783,9 +786,11 @@ def download_and_rewrite_hls(
     total_items = len(downloads)
     done_items = 0
     last_reported_pct = -1
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
         futures = [pool.submit(_download_one, item) for item in downloads]
         for fut in as_completed(futures):
+            check_cancelled(cancel_event)
             fut.result()
             done_items += 1
             if on_progress is not None and total_items > 0:
@@ -793,6 +798,11 @@ def download_and_rewrite_hls(
                 if done_items == total_items or pct_step >= last_reported_pct + 5:
                     last_reported_pct = pct_step
                     on_progress(done_items, total_items)
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        raise
+    else:
+        pool.shutdown(wait=True)
 
     local_m3u8 = work_dir / "local.m3u8"
     local_m3u8.write_text("\n".join(rewritten_lines) + "\n", encoding="utf-8")
@@ -926,6 +936,7 @@ def run_stage0(
     local_audio: Path | None = None,
     config: PipelineConfig | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> SessionMeta:
     """Acquire Stage 0 lecture media compliantly or pass through local media."""
     cfg = config or load_config()
@@ -1149,7 +1160,9 @@ def run_stage0(
                 token=resolved_token,
                 refresh_video_token=_fetch_video_token if is_live_yanhe else None,
                 on_progress=_on_hls_progress,
+                cancel_event=cancel_event,
             )
+            check_cancelled(cancel_event)
             if on_progress is not None:
                 on_progress({"stage": "fetch", "percent": 10.5, "message": "视频分片下载完成，正在封装 MP4..."})
             p_v_start, p_a_start, p_c_start = probe_hls_start_time(primary_dl.local_m3u8, bins)
@@ -1303,6 +1316,7 @@ def run_stage0(
                 (output_dir / "session_meta.json").write_text(
                     meta.model_dump_json(indent=2), encoding="utf-8"
                 )
+                (output_dir / ".media_complete").write_text("ok\n", encoding="utf-8")
             except Exception:
                 for target in moved_targets:
                     target.unlink(missing_ok=True)

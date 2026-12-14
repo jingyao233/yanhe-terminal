@@ -198,6 +198,20 @@ export function useStudioStore() {
   const notifyError = (raw: unknown, fallback = "操作失败，请稍后重试") =>
     setStatusBanner(toFriendlyError(raw, fallback), "error");
 
+  const formatApiCostHint = (usage: any): string => {
+    if (!usage || Number(usage.calls ?? 0) <= 0) {
+      return " · 本次未消耗 API 额度（¥0.00）";
+    }
+    const totalTok = Number(usage.total_tokens ?? 0);
+    const tokLabel =
+      totalTok >= 10000
+        ? `${(totalTok / 10000).toFixed(2)} 万 Token`
+        : `${totalTok} Token`;
+    const rmb = Number(usage.estimated_cost_rmb ?? 0);
+    const rmbLabel = rmb === 0 ? "¥0.00" : `约 ¥${rmb.toFixed(3)}`;
+    return ` · API 花费${rmbLabel}（${tokLabel}）`;
+  };
+
   const notifyTaskComplete = (title: string, detail: string) => {
     notifyInfo(`${title}：${detail}`);
     if (!desktopNotify) return;
@@ -547,8 +561,40 @@ export function useStudioStore() {
         ws.onmessage = (ev) => {
           try {
             const raw = JSON.parse(ev.data) as TelemetryEvent;
+            if (raw.stage === "prefetch") {
+              setProgress((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      prefetch_index: raw.prefetch_index,
+                      prefetch_total: raw.prefetch_total,
+                      prefetch_label: raw.prefetch_label,
+                      prefetch_percent: raw.prefetch_percent,
+                      prefetch_message: raw.prefetch_message,
+                    }
+                  : prev
+              );
+              return;
+            }
             const stamped: TelemetryEvent = { ...raw, timestampMs: Date.now() };
-            setProgress(stamped);
+            setProgress((prev) => {
+              const keepPrefetch =
+                prev &&
+                raw.stage !== "done" &&
+                raw.stage !== "error" &&
+                typeof prev.prefetch_index === "number" &&
+                prev.prefetch_index > (stamped.item_index ?? 0);
+              return keepPrefetch
+                ? {
+                    ...stamped,
+                    prefetch_index: prev.prefetch_index,
+                    prefetch_total: prev.prefetch_total,
+                    prefetch_label: prev.prefetch_label,
+                    prefetch_percent: prev.prefetch_percent,
+                    prefetch_message: prev.prefetch_message,
+                  }
+                : stamped;
+            });
             if (stamped.stage === "app_update") {
               setAppUpdate((prev) => ({
                 ...prev,
@@ -588,7 +634,7 @@ export function useStudioStore() {
               }
               void refreshCoursesListRef.current();
             }
-            if (stamped.stage === "done" || stamped.stage === "error") {
+            if (stamped.stage === "done" || stamped.stage === "error" || stamped.stage === "cancelled") {
               setRunning(false);
               setTaskStartedAt(null);
               void refreshEngineStateRef.current();
@@ -989,7 +1035,16 @@ export function useStudioStore() {
 
   const parsedManualIds = rawSessionIdsText
     .split(/[\s,，;；]+/)
-    .map((s) => s.trim())
+    .map((raw) => {
+      const s = raw.trim();
+      if (!s) return "";
+      if (/^\d+$/.test(s)) return s;
+      const m =
+        s.match(/(?:session_id|video_id|sessionId|id)=([0-9]{4,})/i) ||
+        s.match(/\/(?:video|session|live|playback)\/([0-9]{4,})/i) ||
+        s.match(/\/([0-9]{5,})(?:[/?#]|$)/);
+      return m ? m[1] : s;
+    })
     .filter(Boolean);
 
   const handleRunPipeline = async () => {
@@ -1022,17 +1077,24 @@ export function useStudioStore() {
         );
         if (res.ok) {
           const data = res.data;
-          const failedCount = Number(data.failed_count ?? 0);
-          if (failedCount > 0) {
-            const firstFew = (data.failed ?? [])
-              .slice(0, 2)
-              .map((f: any) => `${f.title || f.session_id}`)
-              .join("、");
-            notifyError(
-              `批量队列完成：成功 ${data.count} 节，跳过 ${failedCount} 节（${firstFew}${failedCount > 2 ? " 等" : ""}）`
-            );
+          if (data.status === "cancelled") {
+            notifyInfo(`批量队列已终止：已完成 ${data.count ?? 0} 节，未开始任务已清理`);
           } else {
-            notifyTaskComplete("批量课程处理完成", `共成功归档 ${data.count} 节课程`);
+            const failedCount = Number(data.failed_count ?? 0);
+            if (failedCount > 0) {
+              const firstFew = (data.failed ?? [])
+                .slice(0, 2)
+                .map((f: any) => `${f.title || f.session_id}`)
+                .join("、");
+              notifyError(
+                `批量队列完成：成功 ${data.count} 节，跳过 ${failedCount} 节（${firstFew}${failedCount > 2 ? " 等" : ""}）`
+              );
+            } else {
+              notifyTaskComplete(
+                "批量课程处理完成",
+                `共成功归档 ${data.count} 节课程${formatApiCostHint(data.api_usage)}`
+              );
+            }
           }
           if (batchSubMode === "course") {
             const failedSet = new Set<string>(
@@ -1088,9 +1150,18 @@ export function useStudioStore() {
       );
       if (res.ok) {
         const newDir = res.data.session_dir as string;
-        setActiveSessionDir(newDir);
-        notifyTaskComplete("课程处理完成", "已完成识别与笔记整理，并归档至课程库");
-        await refreshEngineState(newDir);
+        if (res.data.status === "cancelled") {
+          notifyInfo("任务已终止，当前进度已保留（可在档案库继续处理）");
+          setRunning(false);
+          await refreshEngineState();
+        } else {
+          setActiveSessionDir(newDir);
+          notifyTaskComplete(
+            "课程处理完成",
+            `已完成识别与笔记整理，并归档至课程库${formatApiCostHint(res.data.metrics?.api_usage)}`
+          );
+          await refreshEngineState(newDir);
+        }
       } else {
         setRunning(false);
       }
@@ -1125,16 +1196,17 @@ export function useStudioStore() {
       return;
     }
     setConfirmDeleteKey(null);
+    if (activeSessionDir && activeSessionDir.toLowerCase().startsWith(courseDir.toLowerCase())) {
+      setActiveSessionDir(null);
+      setSessionDetail(null);
+      await new Promise((r) => window.setTimeout(r, 120));
+    }
     const res = await requestJson(
       `/api/course?course_dir=${encodeURIComponent(courseDir)}`,
       { method: "DELETE" },
       "删除课程失败"
     );
     if (res.ok) {
-      if (activeSessionDir && activeSessionDir.toLowerCase().startsWith(courseDir.toLowerCase())) {
-        setActiveSessionDir(null);
-        setSessionDetail(null);
-      }
       notifyInfo(`已删除课程《${courseName}》`);
       await refreshEngineState();
     }
@@ -1148,16 +1220,17 @@ export function useStudioStore() {
       return;
     }
     setConfirmDeleteKey(null);
+    if (activeSessionDir === sessionDir) {
+      setActiveSessionDir(null);
+      setSessionDetail(null);
+      await new Promise((r) => window.setTimeout(r, 120));
+    }
     const res = await requestJson(
       `/api/session?session_dir=${encodeURIComponent(sessionDir)}`,
       { method: "DELETE" },
       "删除课次失败"
     );
     if (res.ok) {
-      if (activeSessionDir === sessionDir) {
-        setActiveSessionDir(null);
-        setSessionDetail(null);
-      }
       notifyInfo(`已删除课次「${label}」`);
       await refreshEngineState();
     }
@@ -1194,9 +1267,15 @@ export function useStudioStore() {
       `「${label}」${actionText}失败`
     );
     if (res.ok) {
-      setActiveSessionDir(sessionDir);
-      notifyInfo(`「${label}」${actionText}完成`);
-      await refreshEngineState();
+      if (res.data?.status === "cancelled") {
+        notifyInfo(`「${label}」已终止，当前断点已保留`);
+        setRunning(false);
+        await refreshEngineState();
+      } else {
+        setActiveSessionDir(sessionDir);
+        notifyInfo(`「${label}」${actionText}完成`);
+        await refreshEngineState();
+      }
     } else {
       setRunning(false);
     }

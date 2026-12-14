@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Columns2, Film, FolderUp, Maximize2, Rows3, Trash2, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, Columns2, Eraser, Film, FolderUp, Highlighter, Maximize2, Move, PenTool, RotateCcw, Rows3, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
@@ -56,6 +56,14 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   const [dropTargetSlideId, setDropTargetSlideId] = useState<string | null>(null);
   const [slideImgVer, setSlideImgVer] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [annotTool, setAnnotTool] = useState<"pan" | "red" | "blue" | "highlight" | "eraser">("pan");
+  const [annotations, setAnnotations] = useState<Record<string, string>>({});
+  const draggingPanRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const drawingRef = useRef(false);
+  const annotCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const lightboxImgRef = useRef<HTMLImageElement | null>(null);
   const [pendingImportPath, setPendingImportPath] = useState<string | null>(null);
   const [importingSlides, setImportingSlides] = useState(false);
   const cardRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -64,6 +72,78 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const wheelLockUntilRef = useRef(0);
   const videoClips = sessionDetail.video_clips ?? [];
+
+  useEffect(() => {
+    setAnnotations({});
+    let alive = true;
+    fetch(`${engineUrl}/api/slides/annotations?session_dir=${encodeURIComponent(sessionDetail.session_dir)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d?.annotations && typeof d.annotations === "object") {
+          setAnnotations(d.annotations);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [engineUrl, sessionDetail.session_dir]);
+
+  useEffect(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [lightboxIndex]);
+
+  useEffect(() => {
+    const onWinMouseUp = () => {
+      draggingPanRef.current = null;
+      if (drawingRef.current && lightboxIndex !== null && sessionDetail.slides[lightboxIndex]) {
+        drawingRef.current = false;
+        void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
+      }
+    };
+    window.addEventListener("mouseup", onWinMouseUp);
+    return () => window.removeEventListener("mouseup", onWinMouseUp);
+  }, [lightboxIndex, sessionDetail.slides]);
+
+  useEffect(() => {
+    if (lightboxIndex === null) return;
+    const slide = sessionDetail.slides[lightboxIndex];
+    const canvas = annotCanvasRef.current;
+    if (!slide || !canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    const saved = annotations[slide.slide_id];
+    if (saved) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = saved;
+    }
+  }, [lightboxIndex, annotations]);
+
+  const persistAnnotationCanvas = async (slideId: string, clear = false) => {
+    const canvas = annotCanvasRef.current;
+    const dataUrl = clear || !canvas ? "" : canvas.toDataURL("image/png");
+    setAnnotations((prev) => {
+      const next = { ...prev };
+      if (dataUrl) next[slideId] = dataUrl;
+      else delete next[slideId];
+      return next;
+    });
+    try {
+      await fetch(`${engineUrl}/api/slides/annotations`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_dir: sessionDetail.session_dir, slide_id: slideId, data_url: dataUrl }),
+      });
+    } catch {
+      // ignore network error
+    }
+  };
 
   const fmtSec = (sec: number) => {
     const s = Math.max(0, Math.round(sec));
@@ -526,16 +606,86 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <span className="hidden font-mono-tech text-[10px] text-[var(--rl-muted)] sm:inline">
-                    滚轮 / 点击左右切换
-                  </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)]">
+                    <button
+                      type="button"
+                      title="缩小"
+                      onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
+                      className="px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="min-w-[42px] text-center font-mono-tech text-[11px] text-[var(--rl-ink)]">
+                      {Math.round(zoom * 100)}%
+                    </span>
+                    <button
+                      type="button"
+                      title="局部放大"
+                      onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
+                      className="px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                    {zoom > 1 && (
+                      <button
+                        type="button"
+                        title="复位缩放与位置"
+                        onClick={() => {
+                          setZoom(1);
+                          setPan({ x: 0, y: 0 });
+                        }}
+                        className="border-l border-[var(--rl-line)] px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-accent)]"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)]">
+                    {(
+                      [
+                        ["pan", "浏览/拖拽", Move, "text-[var(--rl-ink)]"],
+                        ["red", "红笔标注", PenTool, "text-red-500"],
+                        ["blue", "蓝笔标注", PenTool, "text-sky-500"],
+                        ["highlight", "荧光高亮", Highlighter, "text-amber-500"],
+                        ["eraser", "橡皮擦", Eraser, "text-[var(--rl-muted)]"],
+                      ] as const
+                    ).map(([toolKey, tip, Icon, clr]) => (
+                      <button
+                        key={toolKey}
+                        type="button"
+                        title={tip}
+                        onClick={() => setAnnotTool(toolKey)}
+                        className={`px-2 py-1 transition-colors ${
+                          annotTool === toolKey ? "bg-[var(--rl-accent-soft)]" : "hover:bg-[var(--rl-surface-soft)]"
+                        } ${clr}`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
+                    {annotations[sessionDetail.slides[lightboxIndex].slide_id] && (
+                      <button
+                        type="button"
+                        title="清空本页批注"
+                        onClick={() => {
+                          const c = annotCanvasRef.current;
+                          c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+                          void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id, true);
+                        }}
+                        className="border-l border-[var(--rl-line)] px-2 py-1 text-red-500 hover:bg-red-500/10"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => onSelectSlide(lightboxIndex + 1)}
-                    className="border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-3 py-1 text-xs font-semibold text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+                    className="border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
                   >
-                    联动定位视频与逐字稿
+                    定位视频
                   </button>
                   <TechTooltip compact label="关闭大图预览" shortcut="ESC">
                     <button
@@ -553,6 +703,15 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                 onWheel={(e) => {
                   e.preventDefault();
                   e.stopPropagation();
+                  if (e.ctrlKey || zoom > 1) {
+                    const delta = e.deltaY < 0 ? 0.25 : -0.25;
+                    setZoom((z) => {
+                      const next = Math.min(4, Math.max(1, Number((z + delta).toFixed(2))));
+                      if (next === 1) setPan({ x: 0, y: 0 });
+                      return next;
+                    });
+                    return;
+                  }
                   const now = Date.now();
                   if (now < wheelLockUntilRef.current) return;
                   if (Math.abs(e.deltaY) < 4 && Math.abs(e.deltaX) < 4) return;
@@ -564,16 +723,104 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                     return Math.max(0, i - 1);
                   });
                 }}
-                className="relative flex min-h-0 flex-1 select-none items-center justify-center bg-[var(--rl-field)] p-2"
+                onMouseDown={(e) => {
+                  if (annotTool !== "pan" || zoom <= 1) return;
+                  draggingPanRef.current = {
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    origX: pan.x,
+                    origY: pan.y,
+                  };
+                }}
+                onMouseMove={(e) => {
+                  if (!draggingPanRef.current) return;
+                  const dx = e.clientX - draggingPanRef.current.startX;
+                  const dy = e.clientY - draggingPanRef.current.startY;
+                  setPan({ x: draggingPanRef.current.origX + dx, y: draggingPanRef.current.origY + dy });
+                }}
+                onMouseUp={() => {
+                  draggingPanRef.current = null;
+                }}
+                onMouseLeave={() => {
+                  draggingPanRef.current = null;
+                }}
+                className={`relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-[var(--rl-field)] p-2 ${
+                  annotTool === "pan" && zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""
+                }`}
               >
-                <img
-                  src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
-                    `${sessionDetail.session_dir}\\slides\\${sessionDetail.slides[lightboxIndex].image}`
-                  )}&v=${slideImgVer}`}
-                  alt={sessionDetail.slides[lightboxIndex].slide_id}
-                  className="max-h-[75vh] w-auto object-contain"
-                />
-                {lightboxIndex > 0 && (
+                <div
+                  style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "center center" }}
+                  className="relative inline-block transition-transform duration-75"
+                >
+                  <img
+                    ref={lightboxImgRef}
+                    draggable={false}
+                    src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
+                      `${sessionDetail.session_dir}\\slides\\${sessionDetail.slides[lightboxIndex].image}`
+                    )}&v=${slideImgVer}`}
+                    alt={sessionDetail.slides[lightboxIndex].slide_id}
+                    className="max-h-[75vh] w-auto object-contain"
+                  />
+                  <canvas
+                    ref={annotCanvasRef}
+                    width={1280}
+                    height={720}
+                    onMouseDown={(e) => {
+                      if (annotTool === "pan") return;
+                      e.stopPropagation();
+                      const canvas = annotCanvasRef.current;
+                      if (!canvas) return;
+                      const rect = canvas.getBoundingClientRect();
+                      const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+                      const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+                      const ctx = canvas.getContext("2d");
+                      if (!ctx) return;
+                      drawingRef.current = true;
+                      ctx.beginPath();
+                      ctx.moveTo(x, y);
+                      ctx.lineCap = "round";
+                      ctx.lineJoin = "round";
+                      if (annotTool === "eraser") {
+                        ctx.globalCompositeOperation = "destination-out";
+                        ctx.lineWidth = 28;
+                      } else if (annotTool === "highlight") {
+                        ctx.globalCompositeOperation = "source-over";
+                        ctx.strokeStyle = "rgba(250, 204, 21, 0.42)";
+                        ctx.lineWidth = 22;
+                      } else {
+                        ctx.globalCompositeOperation = "source-over";
+                        ctx.strokeStyle = annotTool === "blue" ? "#0ea5e9" : "#ef4444";
+                        ctx.lineWidth = 4;
+                      }
+                    }}
+                    onMouseMove={(e) => {
+                      if (!drawingRef.current || annotTool === "pan") return;
+                      const canvas = annotCanvasRef.current;
+                      if (!canvas) return;
+                      const rect = canvas.getBoundingClientRect();
+                      const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
+                      const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
+                      const ctx = canvas.getContext("2d");
+                      if (!ctx) return;
+                      ctx.lineTo(x, y);
+                      ctx.stroke();
+                    }}
+                    onMouseUp={() => {
+                      if (!drawingRef.current) return;
+                      drawingRef.current = false;
+                      void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
+                    }}
+                    onMouseLeave={() => {
+                      if (!drawingRef.current) return;
+                      drawingRef.current = false;
+                      void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
+                    }}
+                    className={`absolute inset-0 h-full w-full ${
+                      annotTool === "pan" ? "pointer-events-none" : "cursor-crosshair"
+                    }`}
+                  />
+                </div>
+                {lightboxIndex > 0 && zoom === 1 && annotTool === "pan" && (
                   <button
                     type="button"
                     aria-label="上一页"
@@ -585,7 +832,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                     </span>
                   </button>
                 )}
-                {lightboxIndex < sessionDetail.slides.length - 1 && (
+                {lightboxIndex < sessionDetail.slides.length - 1 && zoom === 1 && annotTool === "pan" && (
                   <button
                     type="button"
                     aria-label="下一页"

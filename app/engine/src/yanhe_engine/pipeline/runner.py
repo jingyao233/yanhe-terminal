@@ -9,7 +9,7 @@ import threading
 import time
 import wave
 from concurrent.futures import Future, ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -17,6 +17,7 @@ from typing import Any, Callable
 from yanhe_engine.hardware.gpu import probe_hardware
 from yanhe_engine.kernel import gpu_pack
 from yanhe_engine.kernel.cache import StageCache, compute_params_hash
+from yanhe_engine.kernel.cancel import PipelineCancelledError, check_cancelled
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import SessionPaths
@@ -58,6 +59,7 @@ class PipelineMetrics:
     cache_hit_slides: bool = False
     skipped_empty: bool = False
     skip_reason: str = ""
+    api_usage: dict[str, Any] = field(default_factory=dict)
 
 
 def _resolve_session_id(session_paths: SessionPaths, explicit_id: str = "") -> str:
@@ -152,6 +154,7 @@ def run_phase0_pipeline(
     force_run: bool = False,
     session_id: str = "",
     on_progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> PipelineMetrics:
     """Execute Phase 0/1 pipeline: Slide Extraction, ASR/Transcript Import, AI Hub & Notes."""
     t0 = time.perf_counter()
@@ -163,7 +166,7 @@ def run_phase0_pipeline(
         policy=cfg.hardware.device_policy,
         cuda_pack_dir=gpu_pack.pack_dir(session_paths.root.parents[2]),
     )
-    hub = UnifiedModelHub(cfg.llm, llm_api_key)
+    hub = UnifiedModelHub(cfg.llm, llm_api_key, cancel_event=cancel_event)
 
     def emit(stage: str, percent: float, message: str, **extra: Any) -> None:
         if on_progress:
@@ -177,29 +180,53 @@ def run_phase0_pipeline(
                 }
             )
 
+    def _mark_session_status(status: str) -> None:
+        old = load_json_or(session_paths.meta_file, {})
+        payload: dict[str, Any] = dict(old) if isinstance(old, dict) else {}
+        resolved_sid = _resolve_session_id(session_paths, session_id)
+        payload.setdefault("time_slot", time_slot or session_paths.root.name)
+        payload.setdefault("course_name", resolve_course_name(session_paths.root))
+        payload.setdefault("primary_title", time_slot or session_paths.root.name)
+        if resolved_sid:
+            payload["session_id"] = resolved_sid
+        payload["status"] = status
+        if status == "interrupted":
+            payload["interrupted_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        try:
+            session_paths.meta_file.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass
+
+    check_cancelled(cancel_event)
+    _mark_session_status("processing")
     emit("init", 2.0, f"硬件探测完成: {hw.device_name} ({hw.backend.upper()})", gpu=hw.to_dict())
 
-    metrics = _run_pipeline_inner(
-        t0=t0,
-        video_path=video_path,
-        session_paths=session_paths,
-        cfg=cfg,
-        existing_transcript_json=existing_transcript_json,
-        existing_slides_file=existing_slides_file,
-        llm_api_key=llm_api_key,
-        asr_api_key=asr_api_key,
-        time_slot=time_slot,
-        extract_slides=extract_slides,
-        transcribe_asr=transcribe_asr,
-        ai_proofread=ai_proofread,
-        generate_notes=generate_notes,
-        force_run=force_run,
-        session_id=session_id,
-        emit=emit,
-        hw=hw,
-        hub=hub,
-        cache=cache,
-    )
+    try:
+        metrics = _run_pipeline_inner(
+            t0=t0,
+            video_path=video_path,
+            session_paths=session_paths,
+            cfg=cfg,
+            existing_transcript_json=existing_transcript_json,
+            existing_slides_file=existing_slides_file,
+            llm_api_key=llm_api_key,
+            asr_api_key=asr_api_key,
+            time_slot=time_slot,
+            extract_slides=extract_slides,
+            transcribe_asr=transcribe_asr,
+            ai_proofread=ai_proofread,
+            generate_notes=generate_notes,
+            force_run=force_run,
+            session_id=session_id,
+            emit=emit,
+            hw=hw,
+            hub=hub,
+            cache=cache,
+            cancel_event=cancel_event,
+        )
+    except PipelineCancelledError:
+        _mark_session_status("interrupted")
+        raise
     _cleanup_unretained_media(video_path=video_path, session_paths=session_paths, cfg=cfg)
     return metrics
 
@@ -274,6 +301,7 @@ def _run_pipeline_inner(
     hw: Any,
     hub: UnifiedModelHub,
     cache: StageCache,
+    cancel_event: threading.Event | None = None,
 ) -> PipelineMetrics:
     resolved_session_id = _resolve_session_id(session_paths, session_id)
 
@@ -284,6 +312,7 @@ def _run_pipeline_inner(
             "course_name": resolve_course_name(session_paths.root),
             "hotwords_count": len(hw_list),
             "processed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+            "status": "skipped_empty",
             "skipped_empty": True,
             "skip_reason": reason,
         }
@@ -377,6 +406,7 @@ def _run_pipeline_inner(
                     slides_index_path=slides_index_path,
                     slides_ocr_path=slides_ocr_path,
                     emit=emit,
+                    cancel_event=cancel_event,
                 )
             return SlideExtractionResult(
                 total_sampled=0,
@@ -401,6 +431,7 @@ def _run_pipeline_inner(
             asr_api_key=asr_api_key,
             emit=emit,
             slides_done_evt=slides_done_evt,
+            cancel_event=cancel_event,
         )
 
     def _pre_extract_audio() -> None:
@@ -618,6 +649,7 @@ def _run_pipeline_inner(
         "course_name": resolve_course_name(session_paths.root),
         "hotwords_count": len(hotwords),
         "processed_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "status": "completed",
         "skipped_empty": False,
         "skip_reason": "",
     }
@@ -669,6 +701,13 @@ def _run_pipeline_inner(
         gpu_backend=hw.backend,
         gpu_device=hw.device_name,
         cache_hit_slides=slide_res.cache_hit_slides,
+        api_usage=hub.get_usage_summary(),
     )
-    emit("done", 100.0, f"处理完成，总耗时 {elapsed}s", metrics=asdict(metrics))
+    usage_summary = metrics.api_usage
+    cost_hint = (
+        f" · AI 消耗 {usage_summary.get('total_tokens', 0)} Token（约 ¥{usage_summary.get('estimated_cost_rmb', 0.0):.3f}）"
+        if usage_summary.get("calls", 0) > 0
+        else ""
+    )
+    emit("done", 100.0, f"处理完成，总耗时 {elapsed}s{cost_hint}", metrics=asdict(metrics))
     return metrics

@@ -471,16 +471,42 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         onToggleSyncScroll={() => setSyncScroll((v) => !v)}
       />
 
+      {sessionDetail && Boolean(activeSessObj?.interrupted || activeSessObj?.meta?.status === "interrupted") && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-sky-500/60 bg-sky-500/10 px-4 py-2.5 text-xs">
+          <div className="space-y-0.5">
+            <div className="font-mono-tech text-[11px] font-bold text-sky-500">
+              PAUSE // 断点可续跑
+            </div>
+            <div className="text-[var(--rl-ink)]">
+              该课次上次处理中途终止，已保留视频与识别断点，点击即可从断点继续完成。
+            </div>
+          </div>
+          {onResumeSession && (
+            <button
+              type="button"
+              onClick={() =>
+                onResumeSession(
+                  sessionDetail.session_dir,
+                  activeSessObj?.meta?.primary_title || activeSessObj?.label || "当前课次",
+                  { mode: "full" }
+                )
+              }
+              className="shrink-0 border border-sky-500 bg-sky-500 px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-black transition-opacity hover:opacity-90"
+            >
+              继续处理
+            </button>
+          )}
+        </div>
+      )}
+
       {sessionDetail && Boolean(activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty) && (
         <div className="flex flex-wrap items-center justify-between gap-3 border border-amber-500/60 bg-amber-500/10 px-4 py-2.5 text-xs">
           <div className="space-y-0.5">
             <div className="font-mono-tech text-[11px] font-bold text-amber-500">
-              EMPTY SESSION // 空课已跳过识别
+              SIGNAL // 空课已拦截
             </div>
             <div className="text-[var(--rl-ink)]">
-              {activeSessObj?.skip_reason ||
-                activeSessObj?.meta?.skip_reason ||
-                "检测到无有效课件且无人讲解（疑似放假/调课空课），已保留课次目录并跳过后续识别。"}
+              未捕获有效课件与人声信号，已中止算力消耗并保留档案槽位。
             </div>
           </div>
           {onResumeSession && (
@@ -493,9 +519,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   { forceRun: true, mode: "full" }
                 )
               }
-              className="shrink-0 border border-amber-500 bg-amber-500 px-3.5 py-1.5 font-semibold text-black transition-opacity hover:opacity-90"
+              className="shrink-0 border border-amber-500 bg-amber-500 px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-black transition-opacity hover:opacity-90"
             >
-              强制识别此课（跑完整流程）
+              强制全量解析
             </button>
           )}
         </div>
@@ -574,6 +600,8 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                     expanded={noteExpanded}
                     onToggleExpand={() => setNoteExpanded((v) => !v)}
                     slides={sessionDetail.slides}
+                    linkedTimeSec={linkedTimeSec}
+                    syncPulse={syncPulse}
                     syncScroll={syncScroll}
                     scrollSyncTarget={scrollSyncTarget}
                     totalDurationSec={totalDurationSec}

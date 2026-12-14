@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from yanhe_engine.kernel import gpu_pack
+from yanhe_engine.kernel.cancel import check_cancelled
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.storage import SessionPaths
 
@@ -260,6 +261,7 @@ def transcribe_with_faster_whisper(
     asr_api_key: str = "",
     emit: Callable[..., None],
     slides_done_evt: threading.Event | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> list[dict[str, Any]]:
     """Extract noise-filtered 16kHz mono WAV and run Cloud ASR (SiliconFlow/Groq) or Local Faster-Whisper."""
     import os
@@ -442,6 +444,7 @@ def transcribe_with_faster_whisper(
         results: list[dict[str, Any]] = []
         last_emit_t = time.monotonic()
         for seg in segments_iter:
+            check_cancelled(cancel_event)
             entry: dict[str, Any] = {
                 "start": round(float(seg.start), 2),
                 "end": round(float(seg.end), 2),

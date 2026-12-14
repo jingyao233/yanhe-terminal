@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import threading
 from typing import Any, Callable
 
 
@@ -127,9 +128,21 @@ def fetch_yanhe_my_schedule(token: str, course_ids: list[str] | None = None) -> 
 
 
 def _is_valid_cached_video(video_path: Path) -> bool:
-    """Return True if a cached mp4 exists, is non-empty, and has readable video frames."""
+    """Return True if a cached mp4 exists, is not an incomplete download, and has readable frames."""
     if not video_path.exists() or not video_path.is_file() or video_path.stat().st_size <= 0:
         return False
+    media_dir = video_path.parent
+    if (media_dir / ".download_in_progress").exists():
+        return False
+    meta_file = media_dir.parent / "meta.json"
+    if meta_file.exists() and not (media_dir / ".media_complete").exists():
+        try:
+            import json
+            m = json.loads(meta_file.read_text(encoding="utf-8-sig"))
+            if isinstance(m, dict) and m.get("status") == "downloading":
+                return False
+        except Exception:
+            pass
     try:
         import cv2  # type: ignore
 
@@ -152,11 +165,14 @@ def fetch_yanhe_session_media(
     output_dir: Path,
     on_cached: Callable[[Path], None] | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> Path:
     """Download Yanhe session VGA stream into `output_dir`, reusing valid cached media if present."""
+    from yanhe_engine.kernel.cancel import check_cancelled
     from yanhe_engine.plugins.yanhe_stage0.models import MediaConfig, PipelineConfig
     from yanhe_engine.plugins.yanhe_stage0.stage0_fetch import run_stage0
 
+    check_cancelled(cancel_event)
     output_dir.mkdir(parents=True, exist_ok=True)
     for cname in ("vga.mp4", "video.mp4"):
         cached = output_dir / cname
@@ -165,14 +181,26 @@ def fetch_yanhe_session_media(
                 on_cached(cached)
             return cached
 
-    cfg = PipelineConfig(media=MediaConfig(prefer_vga=True))
-    meta = run_stage0(
-        output_dir,
-        session_id=session_id,
-        token=token,
-        config=cfg,
-        on_progress=on_progress,
-    )
+    marker_in_prog = output_dir / ".download_in_progress"
+    marker_complete = output_dir / ".media_complete"
+    marker_complete.unlink(missing_ok=True)
+    marker_in_prog.write_text("downloading\n", encoding="utf-8")
+    try:
+        cfg = PipelineConfig(media=MediaConfig(prefer_vga=True))
+        meta = run_stage0(
+            output_dir,
+            session_id=session_id,
+            token=token,
+            config=cfg,
+            on_progress=on_progress,
+            cancel_event=cancel_event,
+        )
+        marker_in_prog.unlink(missing_ok=True)
+        marker_complete.write_text("ok\n", encoding="utf-8")
+    except Exception:
+        # 下载中断或失败时保留 .download_in_progress（并删除不完整标记），防下次误复用残片
+        marker_complete.unlink(missing_ok=True)
+        raise
     if meta.video_path:
         cand = Path(meta.video_path)
         if not cand.is_absolute():

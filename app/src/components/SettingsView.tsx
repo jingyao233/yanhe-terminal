@@ -185,11 +185,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     (Boolean(currentLlmModel) && !presetModelValues.includes(currentLlmModel));
 
   const mirrorPresets = [
-    { id: "auto", label: "自动选择最快线路（推荐）", prefix: "auto" },
+    { id: "auto", label: "自动并发选最快线路（推荐）", prefix: "auto" },
     { id: "direct", label: "GitHub 官方直连", prefix: "" },
-    { id: "ghfast", label: "ghfast.top 镜像加速（实测最快）", prefix: "https://ghfast.top/" },
-    { id: "ghproxy", label: "ghproxy.net 镜像加速", prefix: "https://ghproxy.net/" },
-    { id: "ghproxy_com", label: "mirror.ghproxy.com 镜像（可能已失效）", prefix: "https://mirror.ghproxy.com/" },
+    { id: "ghfast", label: "ghfast.top 镜像加速（常用稳定）", prefix: "https://ghfast.top/" },
+    { id: "gh_proxy_com", label: "gh-proxy.com 镜像加速", prefix: "https://gh-proxy.com/" },
+    { id: "githubproxy_cc", label: "githubproxy.cc 镜像加速", prefix: "https://githubproxy.cc/" },
+    { id: "ghproxy", label: "ghproxy.net 备用镜像", prefix: "https://ghproxy.net/" },
   ];
 
   useEffect(() => {
@@ -293,18 +294,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
       const scanData = await scanRes.json();
       if (!scanData.count) {
-        setJunkMessage("当前工作区非常干净，没有可清理的临时缓存或残留音频。");
+        setJunkMessage("CLEAN // 未检测到冗余缓存或残留媒体");
         return;
       }
       const cleanRes = await fetch(`${engineUrl}/api/storage/junk-clean`, { method: "POST" });
       if (!cleanRes.ok) {
-        setActionError("清理缓存失败，请检查文件是否正被占用。");
+        setActionError("FAULT // 缓存清理失败，请检查文件是否正被占用");
         return;
       }
       const cleanData = await cleanRes.json();
-      setJunkMessage(`已清理 ${cleanData.removed_count} 项无用残留，释放空间 ${cleanData.freed_mb} MB。`);
+      setJunkMessage(`CLEAN // 已清理 ${cleanData.removed_count} 项冗余文件，释放 ${cleanData.freed_mb} MB`);
     } catch {
-      setActionError("无法连接本地引擎执行清理。");
+      setActionError("FAULT // 本地引擎离线，无法执行清理");
     } finally {
       setJunkLoading(false);
     }
@@ -939,8 +940,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <div className="mb-2 text-[11px] leading-relaxed text-[var(--rl-muted)]">
                 {gpuStatus?.installed
-                  ? `已安装（${gpuStatus?.size_mb ?? 0} MB）· 语音识别走显卡，一节课约 5 分钟`
-                  : "未安装 · 语音识别走 CPU，一节课约 40~50 分钟。装好后约 5 分钟（约 0.9 GB，一次下载长期有效，升级软件不会丢；安装约 1 分钟）"}
+                  ? `已就绪（${gpuStatus?.size_mb ?? 0} MB）· CUDA 显卡加速已启用`
+                  : "未安装 · 仅 CPU 转写（单课约 40 分钟）；加载 CUDA 加速包（~0.9 GB，长期复用）后可提速至约 5 分钟"}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {gpuStatus?.installed ? (

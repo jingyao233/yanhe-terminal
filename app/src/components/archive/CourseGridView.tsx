@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Check, GripVertical, Pencil, X } from "lucide-react";
+import { Check, GripVertical, Pencil, RotateCcw, X } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 
@@ -230,8 +230,8 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                   const primaryTitle = s.meta?.primary_title || s.label;
                   const timeBadge = s.meta?.time_slot || s.label;
                   const isSkippedEmpty = Boolean(s.skipped_empty || s.meta?.skipped_empty);
-                  const skipReason = String(s.skip_reason || s.meta?.skip_reason || "无有效课件或人声");
-                  const canRerun = Boolean(s.has_media || s.session_id || s.meta?.session_id || s.has_notes);
+                  const isInterrupted = Boolean(s.interrupted || s.meta?.status === "interrupted");
+                  const skipReason = String(s.skip_reason || s.meta?.skip_reason || "NO SLIDES OR AUDIO DETECTED");
                   return (
                     <div
                       key={s.path || sIdx}
@@ -301,7 +301,12 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                                   title={skipReason}
                                   className="shrink-0 border border-amber-500/60 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-amber-500"
                                 >
-                                  空课 · 已跳过
+                                  SKIP // 空课
+                                </span>
+                              )}
+                              {!isSkippedEmpty && isInterrupted && (
+                                <span className="shrink-0 border border-sky-500/60 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-sky-500">
+                                  PAUSE // 可续跑
                                 </span>
                               )}
                             </div>
@@ -324,33 +329,35 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                               <Pencil className="h-3 w-3" />
                             </button>
                           </TechTooltip>
-                          {canRerun && (
-                            <TechTooltip
-                              compact
-                              label={
+                          <TechTooltip
+                            compact
+                            label={
+                              isSkippedEmpty
+                                ? "绕过空课阈值 · 全量重跑"
+                                : isInterrupted
+                                  ? "从断点继续处理"
+                                  : "重跑解析流程"
+                            }
+                          >
+                            <button
+                              onClick={() =>
+                                onResumeSession(
+                                  s.path,
+                                  primaryTitle,
+                                  isSkippedEmpty ? { forceRun: true, mode: "full" } : { mode: "full" }
+                                )
+                              }
+                              className={
                                 isSkippedEmpty
-                                  ? "强制完整识别（跳过空课检测）"
-                                  : "重跑完整流程（无原视频时自动重拉流）"
+                                  ? "border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-500 hover:text-black"
+                                  : isInterrupted
+                                    ? "border border-sky-500/50 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-sky-500 transition-colors hover:bg-sky-500 hover:text-black"
+                                    : "p-1 text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-75 hover:!text-[var(--rl-accent)] hover:!opacity-100"
                               }
                             >
-                              <button
-                                onClick={() =>
-                                  onResumeSession(
-                                    s.path,
-                                    primaryTitle,
-                                    isSkippedEmpty ? { forceRun: true, mode: "full" } : { mode: "full" }
-                                  )
-                                }
-                                className={`px-1.5 py-0.5 font-mono-tech text-[11px] transition-opacity ${
-                                  isSkippedEmpty
-                                    ? "border border-amber-500/50 bg-amber-500/10 font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
-                                    : "text-[var(--rl-accent)] opacity-75 hover:underline hover:opacity-100"
-                                }`}
-                              >
-                                {isSkippedEmpty ? "强制识别" : s.has_notes ? "重跑" : "续跑"}
-                              </button>
-                            </TechTooltip>
-                          )}
+                              {isSkippedEmpty ? "强制解析" : isInterrupted ? "继续处理" : <RotateCcw className="h-3 w-3" />}
+                            </button>
+                          </TechTooltip>
                           <button
                             onClick={() => onOpenSession(s.path)}
                             className="px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-[var(--rl-accent)] transition-transform group-hover:translate-x-0.5"

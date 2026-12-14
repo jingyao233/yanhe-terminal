@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any, Literal
@@ -131,24 +132,157 @@ def export_slides_pdf(slides_dir: Path, out_pdf: Path) -> Path:
     return out_pdf
 
 
+def _apply_docx_fonts(style_or_run: Any, *, font_name: str = "Microsoft YaHei", size_pt: float | None = None, bold: bool | None = None) -> None:
+    """Lock both Western and EastAsia fonts on a Word style or Run so Microsoft Word never mixes fonts."""
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+
+    font = style_or_run.font
+    font.name = font_name
+    if size_pt is not None:
+        font.size = Pt(size_pt)
+    if bold is not None:
+        font.bold = bold
+    rpr = style_or_run._element.get_or_add_rPr()
+    rfonts = rpr.find(qn("w:rFonts"))
+    if rfonts is None:
+        from docx.oxml import OxmlElement
+
+        rfonts = OxmlElement("w:rFonts")
+        rpr.insert(0, rfonts)
+    rfonts.set(qn("w:ascii"), font_name)
+    rfonts.set(qn("w:hAnsi"), font_name)
+    rfonts.set(qn("w:eastAsia"), font_name)
+    rfonts.set(qn("w:cs"), font_name)
+
+
+def _add_formatted_runs(para: Any, text: str, *, base_size: float = 10.5, font_name: str = "Microsoft YaHei") -> None:
+    """Render **bold** and `code` inline segments cleanly with locked Word fonts."""
+    parts = re.split(r"(\*\*[^*]+\*\*|`[^`]+`)", text)
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("**") and part.endswith("**") and len(part) > 4:
+            run = para.add_run(part[2:-2])
+            _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=True)
+        elif part.startswith("`") and part.endswith("`") and len(part) > 2:
+            run = para.add_run(part[1:-1])
+            _apply_docx_fonts(run, font_name=font_name, size_pt=max(9.0, base_size - 0.5), bold=False)
+        else:
+            run = para.add_run(part)
+            _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=False)
+
+
 def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
     from docx import Document
+    from docx.shared import Pt, RGBColor
 
     if not notes_md_path.exists():
         raise RuntimeError("当前课次暂无 notes.md 可导出")
     doc = Document()
-    for line in notes_md_path.read_text(encoding="utf-8").splitlines():
-        s = line.strip()
+
+    normal_style = doc.styles["Normal"]
+    _apply_docx_fonts(normal_style, font_name="Microsoft YaHei", size_pt=10.5, bold=False)
+    normal_style.paragraph_format.line_spacing = 1.35
+    normal_style.paragraph_format.space_after = Pt(4)
+
+    for lvl, sz in ((1, 16.0), (2, 13.0), (3, 11.5)):
+        st = doc.styles[f"Heading {lvl}"]
+        _apply_docx_fonts(st, font_name="Microsoft YaHei", size_pt=sz, bold=True)
+        st.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+        st.paragraph_format.space_before = Pt(10 if lvl == 1 else 7)
+        st.paragraph_format.space_after = Pt(4)
+
+    if "List Bullet" in doc.styles:
+        _apply_docx_fonts(doc.styles["List Bullet"], font_name="Microsoft YaHei", size_pt=10.5, bold=False)
+
+    lines = notes_md_path.read_text(encoding="utf-8-sig").splitlines()
+    in_fence = False
+    fence_lang = ""
+    table_buf: list[list[str]] = []
+
+    def _flush_table() -> None:
+        nonlocal table_buf
+        if not table_buf:
+            return
+        cols = max(len(r) for r in table_buf)
+        tbl = doc.add_table(rows=len(table_buf), cols=cols)
+        tbl.style = "Table Grid"
+        for r_idx, row in enumerate(table_buf):
+            for c_idx in range(cols):
+                cell_text = row[c_idx] if c_idx < len(row) else ""
+                p = tbl.cell(r_idx, c_idx).paragraphs[0]
+                p.text = ""
+                _add_formatted_runs(p, cell_text, base_size=9.5)
+                if r_idx == 0:
+                    for r in p.runs:
+                        r.font.bold = True
+        table_buf = []
+
+    for raw_line in lines:
+        s = raw_line.strip()
+        if s.startswith("```"):
+            _flush_table()
+            if not in_fence:
+                in_fence = True
+                fence_lang = s[3:].strip().lower()
+            else:
+                if fence_lang in {"mermaid", "echarts", "interactive", "3d"}:
+                    p = doc.add_paragraph()
+                    run = p.add_run(f"[可视化图表 ({fence_lang}) 请在软件内交互查看]")
+                    _apply_docx_fonts(run, font_name="Microsoft YaHei", size_pt=9.5, bold=False)
+                in_fence = False
+                fence_lang = ""
+            continue
+        if in_fence:
+            if fence_lang not in {"mermaid", "echarts", "interactive", "3d"}:
+                p = doc.add_paragraph()
+                run = p.add_run(raw_line)
+                _apply_docx_fonts(run, font_name="Microsoft YaHei", size_pt=9.5, bold=False)
+            continue
+
+        if s.startswith("|") and s.endswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c or "---") for c in cells):
+                continue
+            table_buf.append(cells)
+            continue
+        _flush_table()
+
+        if not s or s == "---" or s.startswith("<!--"):
+            continue
         if s.startswith("# "):
-            doc.add_heading(s[2:].strip(), level=1)
+            h = doc.add_heading("", level=1)
+            r = h.add_run(s[2:].strip())
+            _apply_docx_fonts(r, font_name="Microsoft YaHei", size_pt=16.0, bold=True)
         elif s.startswith("## "):
-            doc.add_heading(s[3:].strip(), level=2)
+            h = doc.add_heading("", level=2)
+            r = h.add_run(s[3:].strip())
+            _apply_docx_fonts(r, font_name="Microsoft YaHei", size_pt=13.0, bold=True)
         elif s.startswith("### "):
-            doc.add_heading(s[4:].strip(), level=3)
-        elif s.startswith("- "):
-            doc.add_paragraph(s[2:].strip(), style="List Bullet")
-        elif s:
-            doc.add_paragraph(s)
+            h = doc.add_heading("", level=3)
+            r = h.add_run(s[4:].strip())
+            _apply_docx_fonts(r, font_name="Microsoft YaHei", size_pt=11.5, bold=True)
+        elif re.match(r"^#{4,6}\s+", s):
+            heading_txt = re.sub(r"^#{4,6}\s+", "", s).strip()
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(5)
+            _add_formatted_runs(p, f"**{heading_txt}**", base_size=11.0)
+        elif s.startswith(("- ", "* ")):
+            p = doc.add_paragraph(style="List Bullet")
+            _add_formatted_runs(p, s[2:].strip(), base_size=10.5)
+        elif re.match(r"^\d+\.\s+", s):
+            p = doc.add_paragraph()
+            _add_formatted_runs(p, s, base_size=10.5)
+        elif s.startswith("> "):
+            p = doc.add_paragraph()
+            clean_q = re.sub(r"^>\s*(?:\[![A-Z]+\]\s*)?", "", s)
+            _add_formatted_runs(p, clean_q, base_size=10.0)
+        else:
+            p = doc.add_paragraph()
+            _add_formatted_runs(p, s, base_size=10.5)
+
+    _flush_table()
     out_docx.parent.mkdir(parents=True, exist_ok=True)
     doc.save(str(out_docx))
     return out_docx

@@ -685,11 +685,10 @@ export default function App() {
                     <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
-                <div className="mt-2 text-[11px] text-[var(--rl-muted)]">
-                  更新方式：
-                  <span className="font-semibold text-[var(--rl-ink)]">
-                    {store.appUpdate.updateKind === "ui_bundle" ? "轻量界面热更 (~4.5 MB)" : "完整安装包升级"}
-                  </span>
+                <div className="mt-2 font-mono-tech text-[11px] text-[var(--rl-ink)]">
+                  {store.appUpdate.updateKind === "ui_bundle"
+                    ? "MODE // 轻量界面热更 (~4.5 MB)"
+                    : "MODE // 完整安装包升级"}
                 </div>
                 {store.appUpdate.releaseNotes && (
                   <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--rl-ink)]">

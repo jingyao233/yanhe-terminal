@@ -86,3 +86,59 @@ def test_batch_controller_pause_resume_cancel_lifecycle() -> None:
         assert ctrl.active is False
     finally:
         loop.close()
+
+
+def test_batch_prefetch_does_not_overwrite_main_progress(monkeypatch, tmp_path) -> None:
+    import types
+    from pathlib import Path
+    from yanhe_engine.routers import pipeline as pl_router
+
+    events: list[dict] = []
+
+    async def _fake_broadcast(ev: dict) -> None:
+        events.append(ev)
+
+    monkeypatch.setattr(pl_router, "broadcast_progress", _fake_broadcast)
+    monkeypatch.setattr(pl_router, "inspect_yanhe_session", lambda sid, tok: {"course_name": "测试课", "title": f"课次_{sid}"})
+    monkeypatch.setattr(pl_router.ctx.secret_store, "get_yanhe_token", lambda: "tok")
+    monkeypatch.setattr(pl_router.ctx.secret_store, "set_yanhe_token", lambda t: None)
+    monkeypatch.setattr(pl_router.ctx.secret_store, "get_llm_api_key", lambda: "")
+    monkeypatch.setattr(pl_router.ctx.secret_store, "get_asr_api_key", lambda: "")
+    monkeypatch.setattr(
+        pl_router.ctx.store,
+        "session_paths",
+        lambda sem, course, label: types.SimpleNamespace(
+            root=tmp_path / label,
+            media=tmp_path / label / "media",
+        ),
+    )
+
+    def _fake_fetch(*, session_id: str, token: str, output_dir: Path, on_progress=None) -> Path:
+        if on_progress:
+            on_progress({"stage": "fetch", "percent": 10.0, "message": f"下载_{session_id}"})
+        return output_dir / "vga.mp4"
+
+    monkeypatch.setattr(pl_router, "_call_fetch_media", _fake_fetch)
+
+    import yanhe_engine.pipeline.runner as runner_mod
+
+    def _fake_runner(**kwargs):
+        cb = kwargs.get("on_progress")
+        if cb:
+            cb({"stage": "asr", "percent": 82.0, "message": "转写中"})
+        return runner_mod.PipelineMetrics(
+            total_frames_sampled=1, non_ppt_filtered=0, revisit_merged=0,
+            unique_slides=1, hotwords_count=0, asr_segments_cleaned=1,
+            homophone_fixes=0, elapsed_sec=0.1, gpu_backend="cpu",
+            gpu_device="cpu", cache_hit_slides=False, skipped_empty=False, skip_reason="",
+        )
+
+    monkeypatch.setattr(runner_mod, "run_phase0_pipeline", _fake_runner)
+
+    req = pl_router.YanheBatchRunRequest(session_ids=["101", "102"], token="tok")
+    res = asyncio.run(pl_router.yanhe_batch_run(req))
+    assert res["count"] == 2, f"res={res}"
+    main_events = [e for e in events if e.get("stage") != "prefetch"]
+    # 主进度条 percent 必须严格非递减（不允许因为预取第 2 节而回退）
+    pcts = [float(e["percent"]) for e in main_events if "percent" in e]
+    assert all(b >= a for a, b in zip(pcts, pcts[1:])), f"主进度发生倒退: {pcts}"

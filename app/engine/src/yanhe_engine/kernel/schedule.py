@@ -61,16 +61,16 @@ def detect_conflicts(items: list[ScheduleItem]) -> list[tuple[str, str]]:
 
 
 _DDL_HINT_RE = re.compile(
-    r"(?:作业|实验报告|大作业|小测|随堂测|期中|期末|考试|闭卷|开卷|截止|提交|上交|DDL|占\s*\d+\s*[%分]|"
-    r"考核方式|考核要求|成绩构成|平时分|平时成绩|总评|评分标准|论文|课程报告|开题|答辩|汇报|展示|Pre|结课|补交|"
-    r"乐学|延河|雨课堂|考勤|签到|下周[一二三四五六日天]|本周[一二三四五六日天]|第\s*\d+\s*周|第\s*[一二三四五六七八九十\d]+\s*次|"
-    r"实验\s*[一二三四五六七八九十\d]+)",
+    r"(?:布置作业|课后作业|大作业|实验报告|小测|随堂测|期中考试|期末考试|闭卷|开卷|截止时间|截止日期|DDL|"
+    r"占\s*\d+\s*[%分]|考核方式|考核要求|成绩构成|平时分|平时成绩|总评|评分标准|课程论文|结课报告|开题答辩|课程答辩|"
+    r"补交|提交至|上交|乐学|延河提交|雨课堂测验|考勤占)",
     re.IGNORECASE,
 )
 
-# Phrases that mention "实验/复习/考试" as lecture explanation rather than a real task or grading rule
+# Phrases that mention "实验/复习/考试/论文" as lecture explanation rather than a real task or grading rule
 _DDL_NOISE_RE = re.compile(
-    r"(?:今天(?:我们)?来看|如图所示|如下图所示|例题|实验现象|实验原理|大家复习一下|课后复习一下)"
+    r"(?:今天(?:我们)?来看|如图所示|如下图所示|例题|实验现象|实验原理|实验结果|实验数据|"
+    r"论文提出|这篇论文|参考文献|作业调度|大家复习一下|课后复习一下|上节课学过|之前讲过)"
 )
 
 _DATE_FULL_RE = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")

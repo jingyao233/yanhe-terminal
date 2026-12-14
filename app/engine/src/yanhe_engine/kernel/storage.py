@@ -12,6 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from yanhe_engine.kernel.cancel import task_guard
 from yanhe_engine.kernel.jsonio import JsonReadError, load_json, load_json_or
 
 _INVALID_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -210,9 +211,24 @@ class LocalStore:
                     if not sess_dir.is_dir():
                         continue
                     meta, meta_error = _read_json_dict(sess_dir / "meta.json")
+                    has_notes = (sess_dir / "notes" / "notes.md").exists()
+                    has_slides_idx = (sess_dir / "slides" / "slides_index.json").exists()
+                    raw_status = str(meta.get("status") or "").strip()
+                    if task_guard.is_dir_active(sess_dir) and not has_notes:
+                        # 进行中 / 预下载的新任务先不在档案库显示，完成后再现身
+                        continue
+                    if raw_status in ("downloading", "queued") and not has_notes and not has_slides_idx:
+                        continue
+                    is_interrupted = raw_status == "interrupted" or (
+                        raw_status == "processing" and not task_guard.is_dir_active(sess_dir) and not has_notes
+                    )
+                    resolved_sid = str(meta.get("session_id") or "").strip()
+                    if not resolved_sid and (sess_dir / "media" / "session_meta.json").exists():
+                        smeta, _ = _read_json_dict(sess_dir / "media" / "session_meta.json")
+                        resolved_sid = str(smeta.get("session_id") or "").strip()
                     processed_at = str(meta.get("processed_at") or "").strip()
                     if not processed_at:
-                        probe = (sess_dir / "notes" / "notes.md") if (sess_dir / "notes" / "notes.md").exists() else (sess_dir / "slides" / "slides_index.json")
+                        probe = (sess_dir / "notes" / "notes.md") if has_notes else (sess_dir / "slides" / "slides_index.json")
                         if probe.exists():
                             try:
                                 processed_at = datetime.fromtimestamp(probe.stat().st_mtime).astimezone().isoformat(timespec="seconds")
@@ -225,13 +241,17 @@ class LocalStore:
                             "meta": meta,
                             "meta_error": meta_error,
                             "processed_at": processed_at,
+                            "status": "interrupted" if is_interrupted else (raw_status or ("completed" if has_notes else "")),
+                            "interrupted": is_interrupted,
                             "skipped_empty": bool(meta.get("skipped_empty", False)),
                             "skip_reason": str(meta.get("skip_reason") or ""),
-                            "session_id": str(meta.get("session_id") or ""),
+                            "session_id": resolved_sid,
                             "has_media": any((sess_dir / "media").glob("*.mp4")) if (sess_dir / "media").exists() else False,
-                            "has_notes": (sess_dir / "notes" / "notes.md").exists(),
+                            "has_notes": has_notes,
                         }
                     )
+                if not sessions and not course_meta_path.exists():
+                    continue
                 sess_order = course_meta.get("session_order")
                 if isinstance(sess_order, list) and sess_order:
                     order_map = {str(name): idx for idx, name in enumerate(sess_order)}

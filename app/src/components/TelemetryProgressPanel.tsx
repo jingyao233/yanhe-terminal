@@ -14,6 +14,11 @@ export interface TelemetryEvent {
   item_label?: string;
   item_completed?: boolean;
   completed_session_id?: string;
+  prefetch_index?: number;
+  prefetch_total?: number;
+  prefetch_label?: string;
+  prefetch_percent?: number;
+  prefetch_message?: string;
 }
 
 interface TelemetryProgressPanelProps {
@@ -150,6 +155,16 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
         </div>
 
         <div className="flex items-center gap-3 font-mono-tech text-xs">
+          {isBatchMode &&
+            typeof progress.prefetch_index === "number" &&
+            progress.prefetch_index > (progress.item_index ?? 1) && (
+              <span
+                title={progress.prefetch_label || progress.prefetch_message || "后台预下载下一节"}
+                className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[10px] text-[var(--rl-muted)]"
+              >
+                PREFETCH // {progress.prefetch_index}/{progress.prefetch_total ?? progress.item_total} · {(progress.prefetch_percent ?? 0).toFixed(0)}%
+              </span>
+            )}
           {running && (
             <span className="text-[11px] text-[var(--rl-muted)]">
               心跳 {lastBeatSec}s 前

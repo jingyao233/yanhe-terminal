@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, FileVideo, Globe, ListChecks, Play, ShieldCheck } from "lucide-react";
+import { ChevronDown, FileVideo, Globe, HelpCircle, ListChecks, Play, ShieldCheck } from "lucide-react";
 import { RhineCheckbox, RhinePanelFrame, RhineReticle, RhineRollingDigits } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import { TelemetryProgressPanel, type TelemetryEvent } from "../TelemetryProgressPanel";
@@ -109,7 +109,28 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
     motionDecor ? { duration: 0.24, delay, ease: SERENE_EASE } : { duration: 0 };
 
   const [optionalImportOpen, setOptionalImportOpen] = useState(false);
+  const [idGuideOpen, setIdGuideOpen] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
+
+  const extractYanheId = (raw: string, kind: "session" | "course"): string => {
+    const text = raw.trim();
+    if (!text) return "";
+    if (/^\d+$/.test(text)) return text;
+    if (kind === "session") {
+      const m =
+        text.match(/(?:session_id|video_id|sessionId|id)=([0-9]{4,})/i) ||
+        text.match(/\/(?:video|session|live|playback)\/([0-9]{4,})/i) ||
+        text.match(/\/([0-9]{5,})(?:[/?#]|$)/);
+      if (m) return m[1];
+    } else {
+      const m =
+        text.match(/(?:course_id|courseId)=([0-9]{3,})/i) ||
+        text.match(/\/course\/([0-9]{3,})/i) ||
+        text.match(/\/([0-9]{4,})(?:[/?#]|$)/);
+      if (m) return m[1];
+    }
+    return raw;
+  };
   const [batchCancelling, setBatchCancelling] = useState(false);
   const [batchActionErr, setBatchActionErr] = useState<string | null>(null);
 
@@ -456,19 +477,29 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
               {sourceMode === "yanhe" && (
             <div className="mt-5 space-y-3.5">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-                  <TechTooltip termKey="yanhe_session_id">
-                    课次编号 (session_id)
-                  </TechTooltip>
-                </label>
+                <div className="mb-1.5 flex items-center justify-between gap-2">
+                  <label className="block text-xs font-medium text-[var(--rl-ink-2)]">
+                    <TechTooltip termKey="yanhe_session_id">
+                      视频码 / 课次编号 (session_id)
+                    </TechTooltip>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setIdGuideOpen((v) => !v)}
+                    className="flex items-center gap-1 font-mono-tech text-[11px] text-[var(--rl-accent)] hover:underline"
+                  >
+                    <HelpCircle className="h-3.5 w-3.5" />
+                    <span>{idGuideOpen ? "收起引导" : "如何获取视频码"}</span>
+                  </button>
+                </div>
                 <div className="flex gap-2">
                   <input
                     value={yanheSessionId}
                     onChange={(e) => {
-                      setYanheSessionId(e.target.value);
+                      setYanheSessionId(extractYanheId(e.target.value, "session"));
                       setYanheInspectInfo(null);
                     }}
-                    placeholder="例如 957387"
+                    placeholder="输入视频码（如 957387）或直接粘贴回放网页链接"
                     className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-sm text-[var(--rl-ink)] transition-colors focus:border-[var(--rl-accent)] focus:outline-none"
                   />
                   <button
@@ -478,6 +509,17 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                     <ShieldCheck className="h-4 w-4 text-[var(--rl-accent)]" /> 校验课次
                   </button>
                 </div>
+                {idGuideOpen && (
+                  <div className="mt-2 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
+                    <div className="font-mono-tech text-[10px] font-semibold text-[var(--rl-accent)]">
+                      GUIDE // 视频码 (session_id) 获取方式
+                    </div>
+                    <div>1. 在浏览器打开延河课堂并进入目标课次的回放页面。</div>
+                    <div>
+                      2. 查看顶部地址栏网址中的数字（例如 <code className="bg-[var(--rl-field)] px-1">.../video/957387</code> 或 <code className="bg-[var(--rl-field)] px-1">?session_id=957387</code>），直接复制整条网址粘贴到上方输入框即可自动提取。
+                    </div>
+                  </div>
+                )}
               </div>
 
               {renderOptionalImportDropdown("导入老师课件（可选，跳过视频抽帧）", "导入本地逐字稿（可选，免重复转写）")}
@@ -522,11 +564,22 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
 
               {batchSubMode === "course" ? (
                 <>
+                  <div className="flex items-center justify-between text-[11px] text-[var(--rl-muted)]">
+                    <span>输入课程主页链接或课程码 (course_id)</span>
+                    <button
+                      type="button"
+                      onClick={() => setIdGuideOpen((v) => !v)}
+                      className="flex items-center gap-1 font-mono-tech text-[11px] text-[var(--rl-accent)] hover:underline"
+                    >
+                      <HelpCircle className="h-3.5 w-3.5" />
+                      <span>{idGuideOpen ? "收起引导" : "如何获取课程码"}</span>
+                    </button>
+                  </div>
                   <div className="flex gap-2">
                     <input
                       value={courseIdInput}
-                      onChange={(e) => setCourseIdInput(e.target.value)}
-                      placeholder="输入课程码 course_id"
+                      onChange={(e) => setCourseIdInput(extractYanheId(e.target.value, "course"))}
+                      placeholder="输入课程码（如 25103）或直接粘贴课程主页链接"
                       className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 font-mono-tech text-sm text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
                     />
                     <button
@@ -536,6 +589,17 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                       读取课次
                     </button>
                   </div>
+                  {idGuideOpen && (
+                    <div className="border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
+                      <div className="font-mono-tech text-[10px] font-semibold text-[var(--rl-accent)]">
+                        GUIDE // 课程码 (course_id) 获取方式
+                      </div>
+                      <div>1. 在延河课堂进入某门课的“课程主页”（列出所有周次视频的页面）。</div>
+                      <div>
+                        2. 查看网址里的数字（例如 <code className="bg-[var(--rl-field)] px-1">.../course/25103</code> 或 <code className="bg-[var(--rl-field)] px-1">?course_id=25103</code>），直接复制整条网址粘贴到上方即可自动识别。
+                      </div>
+                    </div>
+                  )}
                   {courseSessions.length > 0 && (
                     <div className="max-h-36 space-y-1 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-field)] p-2">
                       {courseSessions.map((s) => {
@@ -717,34 +781,38 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                 pipelineOptions={pipelineOptions}
                 sourceMode={sourceMode}
               />
-              {running && (sourceMode === "batch" || (progress.item_total ?? 0) > 1) && (
+              {running && (
                 <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-2 text-xs">
                   <span className="font-mono-tech text-[11px] text-[var(--rl-muted)]">
-                    QUEUE // 边下载边计算预取队列 {batchPaused ? "（已暂停）" : batchCancelling ? "（正在中止...）" : "（运行中）"}
+                    {(sourceMode === "batch" || (progress.item_total ?? 0) > 1)
+                      ? `QUEUE // 预取并发流水线 · ${batchPaused ? "已暂停" : batchCancelling ? "中止中..." : "运行中"}`
+                      : `TASK // 后台流水线 · ${batchCancelling ? "正在终止..." : "运行中"}`}
                     {batchActionErr ? <span className="ml-2 text-red-500">{batchActionErr}</span> : null}
                   </span>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={batchCancelling}
-                      onClick={async () => {
-                        setBatchActionErr(null);
-                        const ep = batchPaused ? "/api/batch/resume" : "/api/batch/pause";
-                        try {
-                          const r = await fetch(`${engineUrl}${ep}`, { method: "POST" });
-                          if (r.ok) {
-                            setBatchPaused(!batchPaused);
-                          } else {
-                            setBatchActionErr("队列状态切换失败，请重试");
+                    {(sourceMode === "batch" || (progress.item_total ?? 0) > 1) && (
+                      <button
+                        type="button"
+                        disabled={batchCancelling}
+                        onClick={async () => {
+                          setBatchActionErr(null);
+                          const ep = batchPaused ? "/api/batch/resume" : "/api/batch/pause";
+                          try {
+                            const r = await fetch(`${engineUrl}${ep}`, { method: "POST" });
+                            if (r.ok) {
+                              setBatchPaused(!batchPaused);
+                            } else {
+                              setBatchActionErr("队列状态切换失败，请重试");
+                            }
+                          } catch {
+                            setBatchActionErr("无法连接引擎，操作未生效");
                           }
-                        } catch {
-                          setBatchActionErr("无法连接引擎，操作未生效");
-                        }
-                      }}
-                      className="border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
-                    >
-                      {batchPaused ? "继续队列" : "暂停队列"}
-                    </button>
+                        }}
+                        className="border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
+                      >
+                        {batchPaused ? "继续队列" : "暂停队列"}
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={batchCancelling}
@@ -752,19 +820,19 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                         setBatchActionErr(null);
                         setBatchCancelling(true);
                         try {
-                          const r = await fetch(`${engineUrl}/api/batch/cancel`, { method: "POST" });
+                          const r = await fetch(`${engineUrl}/api/task/cancel`, { method: "POST" });
                           if (!r.ok) {
                             setBatchCancelling(false);
-                            setBatchActionErr("取消请求被拒绝，请重试");
+                            setBatchActionErr("终止请求被拒绝，请重试");
                           }
                         } catch {
                           setBatchCancelling(false);
-                          setBatchActionErr("无法连接引擎，取消失败");
+                          setBatchActionErr("无法连接引擎，终止失败");
                         }
                       }}
                       className="border border-red-500/50 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-50"
                     >
-                      {batchCancelling ? "正在中止..." : "取消队列"}
+                      {batchCancelling ? "正在终止..." : "终止任务"}
                     </button>
                   </div>
                 </div>

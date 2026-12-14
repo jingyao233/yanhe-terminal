@@ -97,7 +97,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
         return len(hits) >= limit
 
     for t_file in root.rglob("transcript_cleaned.json"):
-        if "_backups" in t_file.parts or "_models" in t_file.parts:
+        if any(part in t_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
             continue
         session_dir = t_file.parent.parent
         course_name = session_dir.parent.name
@@ -120,7 +120,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
             continue
 
     for ocr_file in root.rglob("slides_ocr.md"):
-        if "_backups" in ocr_file.parts or "_models" in ocr_file.parts:
+        if any(part in ocr_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
             continue
         session_dir = ocr_file.parent.parent
         course_name = session_dir.parent.name
@@ -142,7 +142,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
             continue
 
     for note_file in root.rglob("notes.md"):
-        if "_backups" in note_file.parts or "_models" in note_file.parts:
+        if any(part in note_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
             continue
         session_dir = note_file.parent.parent
         course_name = session_dir.parent.name

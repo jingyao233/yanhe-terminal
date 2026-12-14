@@ -15,6 +15,7 @@ import numpy as np
 
 from yanhe_engine.hardware.gpu import probe_hardware
 from yanhe_engine.kernel.cache import StageCache
+from yanhe_engine.kernel.cancel import PipelineCancelledError
 from yanhe_engine.kernel.config import AppConfig
 from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import SessionPaths
@@ -303,6 +304,7 @@ def extract_slides_stage(
     slides_index_path: Path,
     slides_ocr_path: Path,
     emit: Callable[..., None],
+    cancel_event: threading.Event | None = None,
 ) -> SlideExtractionResult:
     """Run single-thread video frame sampling + bounded 3-thread RapidOCR + ordered dedup."""
     total_sampled = 0
@@ -480,31 +482,52 @@ def extract_slides_stage(
                     }
                 )
         else:
-            slide_num = len(dedup.slides) + 1
-            img_path = session_paths.slides / f"slide_{slide_num:03d}.png"
-            slide, is_new = dedup.register_observation(
-                phash_str=eval_res.phash,
-                ocr_text=ocr_text,
-                image_path=img_path,
-                start_sec=obs_start,
-                end_sec=obs_end,
-            )
-            if is_new:
+            if last_valid_slide is not None and dedup.is_progressive_step_of(
+                last_valid_slide, eval_res.phash, ocr_text
+            ):
                 ok, buf = cv2.imencode(".png", clean_frame)
                 if ok:
-                    img_path.write_bytes(buf.tobytes())
-                else:
-                    Image.fromarray(cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)).save(img_path)
+                    try:
+                        last_valid_slide.image_path.write_bytes(buf.tobytes())
+                    except Exception:
+                        pass
+                dedup.upgrade_progressive_slide(
+                    last_valid_slide,
+                    phash_str=eval_res.phash,
+                    ocr_text=ocr_text,
+                    start_sec=obs_start,
+                    end_sec=obs_end,
+                )
             else:
-                if last_valid_slide is not None and last_valid_slide.slide_id != slide.slide_id:
-                    revisit_merged += 1
-            last_valid_slide = slide
+                slide_num = len(dedup.slides) + 1
+                img_path = session_paths.slides / f"slide_{slide_num:03d}.png"
+                slide, is_new = dedup.register_observation(
+                    phash_str=eval_res.phash,
+                    ocr_text=ocr_text,
+                    image_path=img_path,
+                    start_sec=obs_start,
+                    end_sec=obs_end,
+                )
+                if is_new:
+                    ok, buf = cv2.imencode(".png", clean_frame)
+                    if ok:
+                        img_path.write_bytes(buf.tobytes())
+                    else:
+                        Image.fromarray(cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)).save(img_path)
+                else:
+                    if last_valid_slide is not None and last_valid_slide.slide_id != slide.slide_id:
+                        revisit_merged += 1
+                last_valid_slide = slide
         last_drained_sec = max(last_drained_sec, obs_end)
 
     ocr_workers = _resolve_ocr_worker_count(cfg.hardware.prefer_gpu)
     max_in_flight = 2 if ocr_workers == 1 else _MAX_IN_FLIGHT_FRAMES
     with ThreadPoolExecutor(max_workers=ocr_workers) as ocr_pool:
         for cur_sec, frame in frame_iter:
+            if cancel_event is not None and cancel_event.is_set():
+                if last_drained_sec > resume_sec:
+                    _save_ckpt(last_drained_sec)
+                raise PipelineCancelledError("任务已被用户手动终止")
             total_sampled += 1
 
             gray_full = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
@@ -721,6 +744,7 @@ def extract_slides_stage(
             )
 
     transitions_pruned = dedup.prune_transient_slides(min_duration_sec=1.2)
+    progressive_merged = dedup.merge_adjacent_progressive_slides()
     for sp in detected_video_spans:
         if not sp.get("after_slide_id"):
             st = float(sp["start_sec"])
@@ -746,6 +770,7 @@ def extract_slides_stage(
         "non_ppt_filtered": non_ppt_filtered,
         "revisit_merged": revisit_merged,
         "transitions_pruned": transitions_pruned,
+        "progressive_merged": progressive_merged,
         "video_clips": video_clips,
         "slides": [
             {

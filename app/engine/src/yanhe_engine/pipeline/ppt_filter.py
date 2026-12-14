@@ -406,6 +406,102 @@ class GlobalSlideDeduplicator:
             slide.phash = phash_str
         return True
 
+    def is_progressive_step_of(
+        self,
+        prev_slide: CanonicalSlide,
+        phash_str: str,
+        ocr_text: str,
+    ) -> bool:
+        """True when the current frame is a progressive-build continuation of the immediately preceding slide."""
+        old_tokens = prev_slide.normalized_tokens
+        if len(old_tokens) < 4:
+            return False
+        new_tokens = normalize_ocr_tokens(ocr_text)
+        if len(new_tokens) <= len(old_tokens):
+            return False
+        if (len(new_tokens) - len(old_tokens) < 2) and (len((ocr_text or "").strip()) < len((prev_slide.ocr_text or "").strip()) + 8):
+            return False
+        containment = len(old_tokens & new_tokens) / float(len(old_tokens))
+        if containment < 0.80:
+            return False
+        try:
+            dist = imagehash.hex_to_hash(phash_str) - imagehash.hex_to_hash(prev_slide.phash)
+            if dist > 16:
+                return False
+        except Exception:
+            pass
+        return True
+
+    def upgrade_progressive_slide(
+        self,
+        prev_slide: CanonicalSlide,
+        *,
+        phash_str: str,
+        ocr_text: str,
+        start_sec: float,
+        end_sec: float,
+    ) -> None:
+        """Replace a partial build slide in-place with its more complete step while extending its timeline."""
+        prev_slide.ocr_text = (ocr_text or "").strip()
+        prev_slide.normalized_tokens = normalize_ocr_tokens(prev_slide.ocr_text)
+        if phash_str:
+            prev_slide.phash = phash_str
+        if prev_slide.segments and (start_sec - prev_slide.segments[-1].end_sec <= 4.0):
+            prev_slide.segments[-1].end_sec = max(prev_slide.segments[-1].end_sec, end_sec)
+        else:
+            prev_slide.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+
+    def merge_adjacent_progressive_slides(self) -> int:
+        """Post-pass: collapse any remaining adjacent progressive-build fragments into the final complete slide."""
+        if len(self.slides) <= 1:
+            return 0
+        kept: list[CanonicalSlide] = [self.slides[0]]
+        removed: list[CanonicalSlide] = []
+        for cur in self.slides[1:]:
+            prev = kept[-1]
+            cur_end = cur.segments[-1].end_sec if cur.segments else 0.0
+            cur_start = cur.segments[0].start_sec if cur.segments else cur_end
+            prev_end = prev.segments[-1].end_sec if prev.segments else 0.0
+            if (cur_start - prev_end <= 6.0) and self.is_progressive_step_of(prev, cur.phash, cur.ocr_text):
+                # 用完整版截图覆盖上一页截图，并延展时间段
+                try:
+                    if cur.image_path.exists() and cur.image_path != prev.image_path:
+                        prev.image_path.write_bytes(cur.image_path.read_bytes())
+                except Exception:
+                    pass
+                for seg in cur.segments:
+                    if prev.segments and (seg.start_sec - prev.segments[-1].end_sec <= 4.0):
+                        prev.segments[-1].end_sec = max(prev.segments[-1].end_sec, seg.end_sec)
+                    else:
+                        prev.segments.append(SlideSegment(start_sec=seg.start_sec, end_sec=seg.end_sec))
+                prev.ocr_text = cur.ocr_text
+                prev.normalized_tokens = cur.normalized_tokens
+                prev.phash = cur.phash
+                removed.append(cur)
+            else:
+                kept.append(cur)
+
+        if not removed:
+            return 0
+        for slide in removed:
+            try:
+                if slide.image_path.exists():
+                    slide.image_path.unlink()
+            except Exception:
+                pass
+        for idx, slide in enumerate(kept, start=1):
+            new_id = f"slide_{idx:03d}"
+            new_path = slide.image_path.parent / f"{new_id}.png"
+            if slide.image_path != new_path and slide.image_path.exists():
+                try:
+                    slide.image_path.replace(new_path)
+                except Exception:
+                    new_path = slide.image_path
+            slide.slide_id = new_id
+            slide.image_path = new_path
+        self.slides = kept
+        return len(removed)
+
     def prune_transient_slides(self, min_duration_sec: float = 1.2) -> int:
         """Remove short-lived blank/transition flash slides while keeping text-bearing slides."""
         if len(self.slides) <= 1:
