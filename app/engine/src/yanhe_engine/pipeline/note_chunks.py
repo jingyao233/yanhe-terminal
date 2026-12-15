@@ -36,12 +36,12 @@ def anchors_monotonic(text: str) -> bool:
     return all(seconds[i] <= seconds[i + 1] for i in range(len(seconds) - 1))
 
 
-def repair_minor_anchor_inversions(text: str) -> str:
-    """Strip isolated backward-referencing ``[MM:SS]`` anchors so good notes don't fall back to raw transcripts."""
+def repair_minor_anchor_inversions(text: str, *, force: bool = False) -> str:
+    """Strip backward-referencing ``[MM:SS]`` brackets; when force=True, repair all inversions."""
     if not text or anchors_monotonic(text):
         return text
     matches = list(_ANCHOR_TIME_RE.finditer(text))
-    if len(matches) < 3:
+    if len(matches) < (2 if force else 3):
         return text
     max_sec = -1
     bad_indices: set[int] = set()
@@ -51,7 +51,9 @@ def repair_minor_anchor_inversions(text: str) -> str:
             bad_indices.add(idx)
         else:
             max_sec = sec
-    if not bad_indices or len(bad_indices) > 2 or (len(bad_indices) / len(matches)) > 0.30:
+    if not bad_indices:
+        return text
+    if not force and (len(bad_indices) > 2 or (len(bad_indices) / len(matches)) > 0.30):
         return text
     pieces: list[str] = []
     last_pos = 0
@@ -65,6 +67,11 @@ def repair_minor_anchor_inversions(text: str) -> str:
     pieces.append(text[last_pos:])
     repaired = "".join(pieces)
     return repaired if anchors_monotonic(repaired) else text
+
+
+def repair_all_anchor_inversions(text: str) -> str:
+    """Guarantee monotonic ``[MM:SS]`` anchors while preserving 100% of AI-written note content."""
+    return repair_minor_anchor_inversions(text, force=True)
 
 
 def calibrate_slide_anchors(text: str, slides: list[dict[str, Any]]) -> str:
@@ -171,8 +178,47 @@ def normalize_note_structure(md: str) -> str:
     return collapsed.strip()
 
 
+_ZH_DIGITS = "零一二三四五六七八九"
+_H2_NUM_RE = re.compile(r"^(##\s+)(?:[一二三四五六七八九十百]+|\d+)[、.．]\s*(.+)$")
+
+
+def _to_zh_numeral(n: int) -> str:
+    if n <= 0:
+        return str(n)
+    if n < 10:
+        return _ZH_DIGITS[n]
+    if n < 20:
+        return "十" + (_ZH_DIGITS[n % 10] if n % 10 else "")
+    if n < 100:
+        tens, rem = divmod(n, 10)
+        return _ZH_DIGITS[tens] + "十" + (_ZH_DIGITS[rem] if rem else "")
+    return str(n)
+
+
+def renumber_note_h2_headings(md: str) -> str:
+    """Renumber numbered ``## 一、...`` headings sequentially across the full note."""
+    if not md:
+        return md
+    out: list[str] = []
+    in_fence = False
+    seq = 0
+    for ln in md.splitlines():
+        if ln.lstrip().startswith("```"):
+            in_fence = not in_fence
+            out.append(ln)
+            continue
+        if not in_fence:
+            m = _H2_NUM_RE.match(ln)
+            if m:
+                seq += 1
+                out.append(f"{m.group(1)}{_to_zh_numeral(seq)}、{m.group(2)}")
+                continue
+        out.append(ln)
+    return "\n".join(out)
+
+
 def reorder_chapters_monotonic(chapters: list[str]) -> tuple[list[str], int]:
-    """Sort chapters by their first anchor and keep later ones behind earlier ones."""
+    """Sort chapters stably by their first anchor (allows minor overlap between adjacent chapters)."""
     if len(chapters) <= 1:
         return list(chapters), 0
     entries = []
@@ -183,26 +229,11 @@ def reorder_chapters_monotonic(chapters: list[str]) -> tuple[list[str], int]:
                 "idx": idx,
                 "text": text,
                 "first": anchors[0] if anchors else None,
-                "last": anchors[-1] if anchors else None,
             }
         )
-    pending = sorted(
+    ordered = sorted(
         entries,
         key=lambda e: (e["first"] is None, e["first"] if e["first"] is not None else 0, e["idx"]),
     )
-    ordered: list[dict[str, Any]] = []
-    prev_end: int | None = None
-    while pending:
-        pick = 0
-        if prev_end is not None:
-            for pos, entry in enumerate(pending):
-                if entry["first"] is None or entry["first"] >= prev_end:
-                    pick = pos
-                    break
-        entry = pending.pop(pick)
-        ordered.append(entry)
-        anchor_end = entry["last"] if entry["last"] is not None else entry["first"]
-        if anchor_end is not None:
-            prev_end = anchor_end if prev_end is None else max(prev_end, anchor_end)
     moved = sum(1 for pos, entry in enumerate(ordered) if entry["idx"] != pos)
     return [entry["text"] for entry in ordered], moved

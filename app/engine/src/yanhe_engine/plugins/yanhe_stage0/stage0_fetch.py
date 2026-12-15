@@ -1142,7 +1142,7 @@ def run_stage0(
 
             def _on_hls_progress(done: int, total: int) -> None:
                 if on_progress is not None:
-                    pct = 2.5 + (done / max(1, total)) * 7.5
+                    pct = 2.5 + (done / max(1, total)) * 8.5
                     on_progress(
                         {
                             "stage": "fetch",
@@ -1164,7 +1164,7 @@ def run_stage0(
             )
             check_cancelled(cancel_event)
             if on_progress is not None:
-                on_progress({"stage": "fetch", "percent": 10.5, "message": "视频分片下载完成，正在封装 MP4..."})
+                on_progress({"stage": "fetch", "percent": 12.0, "message": "视频分片下载完成，正在封装 MP4..."})
             p_v_start, p_a_start, p_c_start = probe_hls_start_time(primary_dl.local_m3u8, bins)
             primary_out = media_stage / video_rel
             mux_hls_copy(primary_dl.local_m3u8, primary_out, binaries=bins, allow_network=False)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -290,6 +291,34 @@ def evaluate_frame_is_ppt(
     return FrameEvaluation(True, "valid_ppt", 0.95, phash_str, norm_text)
 
 
+def _merge_slide_segments(
+    segments: list[SlideSegment],
+    *,
+    gap_sec: float = 4.0,
+    min_revisit_sec: float = 0.0,
+) -> list[SlideSegment]:
+    """Merge overlapping or nearby slide segments and optionally prune short revisit glitches."""
+    if not segments:
+        return []
+    ordered = sorted(segments, key=lambda s: (float(s.start_sec), float(s.end_sec)))
+    merged: list[SlideSegment] = [
+        SlideSegment(start_sec=float(ordered[0].start_sec), end_sec=float(ordered[0].end_sec))
+    ]
+    for seg in ordered[1:]:
+        s0, e0 = float(seg.start_sec), float(seg.end_sec)
+        if s0 <= merged[-1].end_sec + gap_sec:
+            merged[-1].end_sec = max(merged[-1].end_sec, e0)
+        else:
+            merged.append(SlideSegment(start_sec=s0, end_sec=e0))
+    if min_revisit_sec > 0.0 and len(merged) > 1:
+        kept = [s for s in merged if (s.end_sec - s.start_sec) >= min_revisit_sec]
+        if kept:
+            return kept
+        longest = max(merged, key=lambda s: s.end_sec - s.start_sec)
+        return [longest]
+    return merged
+
+
 class GlobalSlideDeduplicator:
     """Prevents duplicate slides when teachers switch back and forth (C03)."""
 
@@ -355,10 +384,8 @@ class GlobalSlideDeduplicator:
         """Register a valid PPT observation; returns (slide, is_new)."""
         existing = self.match_existing(phash_str, ocr_text)
         if existing is not None:
-            if existing.segments and abs(existing.segments[-1].end_sec - start_sec) <= 2.0:
-                existing.segments[-1].end_sec = max(existing.segments[-1].end_sec, end_sec)
-            else:
-                existing.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+            existing.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+            existing.segments = _merge_slide_segments(existing.segments, gap_sec=4.0)
             return existing, False
 
         slide_id = f"slide_{len(self.slides) + 1:03d}"
@@ -446,14 +473,14 @@ class GlobalSlideDeduplicator:
         prev_slide.normalized_tokens = normalize_ocr_tokens(prev_slide.ocr_text)
         if phash_str:
             prev_slide.phash = phash_str
-        if prev_slide.segments and (start_sec - prev_slide.segments[-1].end_sec <= 4.0):
-            prev_slide.segments[-1].end_sec = max(prev_slide.segments[-1].end_sec, end_sec)
-        else:
-            prev_slide.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+        prev_slide.segments.append(SlideSegment(start_sec=start_sec, end_sec=end_sec))
+        prev_slide.segments = _merge_slide_segments(prev_slide.segments, gap_sec=4.0)
 
     def merge_adjacent_progressive_slides(self) -> int:
         """Post-pass: collapse any remaining adjacent progressive-build fragments into the final complete slide."""
         if len(self.slides) <= 1:
+            for slide in self.slides:
+                slide.segments = _merge_slide_segments(slide.segments, gap_sec=4.0, min_revisit_sec=3.0)
             return 0
         kept: list[CanonicalSlide] = [self.slides[0]]
         removed: list[CanonicalSlide] = []
@@ -462,24 +489,49 @@ class GlobalSlideDeduplicator:
             cur_end = cur.segments[-1].end_sec if cur.segments else 0.0
             cur_start = cur.segments[0].start_sec if cur.segments else cur_end
             prev_end = prev.segments[-1].end_sec if prev.segments else 0.0
-            if (cur_start - prev_end <= 6.0) and self.is_progressive_step_of(prev, cur.phash, cur.ocr_text):
-                # 用完整版截图覆盖上一页截图，并延展时间段
-                try:
-                    if cur.image_path.exists() and cur.image_path != prev.image_path:
-                        prev.image_path.write_bytes(cur.image_path.read_bytes())
-                except Exception:
-                    pass
-                for seg in cur.segments:
-                    if prev.segments and (seg.start_sec - prev.segments[-1].end_sec <= 4.0):
-                        prev.segments[-1].end_sec = max(prev.segments[-1].end_sec, seg.end_sec)
-                    else:
-                        prev.segments.append(SlideSegment(start_sec=seg.start_sec, end_sec=seg.end_sec))
-                prev.ocr_text = cur.ocr_text
-                prev.normalized_tokens = cur.normalized_tokens
-                prev.phash = cur.phash
+            prev_dur = sum(max(0.0, s.end_sec - s.start_sec) for s in prev.segments)
+            cur_dur = sum(max(0.0, s.end_sec - s.start_sec) for s in cur.segments)
+
+            is_prog = (cur_start - prev_end <= 6.0) and self.is_progressive_step_of(
+                prev, cur.phash, cur.ocr_text
+            )
+            is_short_anim_pair = False
+            keep_prev_visual = False
+            if not is_prog and (cur_start - prev_end <= 4.0) and min(prev_dur, cur_dur) < 4.0:
+                t1 = " ".join((prev.ocr_text or "").split())[:300]
+                t2 = " ".join((cur.ocr_text or "").split())[:300]
+                if t1 and t2 and difflib.SequenceMatcher(None, t1, t2).ratio() >= 0.80:
+                    phash_ok = True
+                    try:
+                        if prev.phash and cur.phash:
+                            phash_ok = (imagehash.hex_to_hash(cur.phash) - imagehash.hex_to_hash(prev.phash)) <= 16
+                    except Exception:
+                        pass
+                    if phash_ok:
+                        is_short_anim_pair = True
+                        keep_prev_visual = prev_dur >= cur_dur
+
+            if is_prog or is_short_anim_pair:
+                if not keep_prev_visual:
+                    # 用完整版/长驻版截图覆盖，并更新文字与指纹
+                    try:
+                        if cur.image_path.exists() and cur.image_path != prev.image_path:
+                            prev.image_path.write_bytes(cur.image_path.read_bytes())
+                    except Exception:
+                        pass
+                    prev.ocr_text = cur.ocr_text
+                    prev.normalized_tokens = cur.normalized_tokens
+                    prev.phash = cur.phash
+                prev.segments.extend(
+                    SlideSegment(start_sec=seg.start_sec, end_sec=seg.end_sec) for seg in cur.segments
+                )
+                prev.segments = _merge_slide_segments(prev.segments, gap_sec=4.0)
                 removed.append(cur)
             else:
                 kept.append(cur)
+
+        for slide in kept:
+            slide.segments = _merge_slide_segments(slide.segments, gap_sec=4.0, min_revisit_sec=3.0)
 
         if not removed:
             return 0
@@ -505,6 +557,8 @@ class GlobalSlideDeduplicator:
     def prune_transient_slides(self, min_duration_sec: float = 1.2) -> int:
         """Remove short-lived blank/transition flash slides while keeping text-bearing slides."""
         if len(self.slides) <= 1:
+            for slide in self.slides:
+                slide.segments = _merge_slide_segments(slide.segments, gap_sec=4.0, min_revisit_sec=3.0)
             return 0
         kept: list[CanonicalSlide] = []
         removed: list[CanonicalSlide] = []

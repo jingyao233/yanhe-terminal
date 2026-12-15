@@ -107,6 +107,8 @@ def _call_run_pipeline(fn: Any, **kwargs: Any) -> Any:
     has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
     if not has_varkw and "cancel_event" not in sig.parameters:
         kwargs.pop("cancel_event", None)
+    if not has_varkw and "start_percent" not in sig.parameters:
+        kwargs.pop("start_percent", None)
     return fn(**kwargs)
 
 
@@ -208,6 +210,7 @@ async def yanhe_fetch_and_run(req: YanheFetchRunRequest) -> dict[str, Any]:
             generate_notes=req.generate_notes,
             force_run=req.force_run,
             session_id=sid,
+            start_percent=12.0,
             on_progress=on_progress,
             cancel_event=cancel_ev,
         )
@@ -581,6 +584,7 @@ async def yanhe_batch_run(req: YanheBatchRunRequest) -> dict[str, Any]:
                     generate_notes=req.generate_notes,
                     force_run=req.force_run,
                     session_id=sid,
+                    start_percent=12.0,
                     on_progress=item["batch_progress"],
                     cancel_event=cancel_ev,
                 )

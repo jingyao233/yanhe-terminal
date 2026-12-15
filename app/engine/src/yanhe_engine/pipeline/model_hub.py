@@ -45,7 +45,9 @@ from yanhe_engine.pipeline.note_chunks import (
     calibrate_slide_anchors,
     clean_note_markdown,
     normalize_note_structure,
+    renumber_note_h2_headings,
     reorder_chapters_monotonic,
+    repair_all_anchor_inversions,
     repair_minor_anchor_inversions,
     sanitize_fallback_chunk,
 )
@@ -839,7 +841,10 @@ class UnifiedModelHub:
             )
             try:
                 raw_md = self._chat(system, user, max_tokens=6000)
-                return self._close_unclosed_fences(raw_md)
+                closed = self._close_unclosed_fences(raw_md)
+                if not anchors_monotonic(closed):
+                    closed = repair_all_anchor_inversions(closed)
+                return calibrate_slide_anchors(closed, slides)
             except Exception:
                 return None
 
@@ -859,12 +864,24 @@ class UnifiedModelHub:
         total_steps = total_chunks + len(chapter_groups) + 1
         step_lock = threading.Lock()
         done_steps = 0
+        done_chunks = 0
+        done_chapters = 0
 
-        def _tick(msg: str) -> None:
-            nonlocal done_steps
+        def _tick(kind: str, total_kind: int = 0, label_prefix: str = "") -> None:
+            nonlocal done_steps, done_chunks, done_chapters
             with step_lock:
                 done_steps += 1
                 cur = done_steps
+                if total_kind > 0:
+                    if kind == "chunk":
+                        done_chunks += 1
+                        kind_cur = done_chunks
+                    else:
+                        done_chapters += 1
+                        kind_cur = done_chapters
+                    msg = f"{label_prefix} ({kind_cur}/{total_kind})..."
+                else:
+                    msg = kind
             if progress:
                 try:
                     progress(cur, total_steps, msg)
@@ -888,7 +905,7 @@ class UnifiedModelHub:
             except Exception:
                 candidate = ""
             if not candidate or not anchors_monotonic(candidate):
-                # 退回原文的代价很大（这一段会变成逐字稿），所以先按“时间严格递增”再要一次。
+                # 优先让 AI 按时间顺序再输出一次；即使仍有个别时间戳倒退，也只矫正时间戳、绝不扔掉 AI 笔记退回生肉原文。
                 try:
                     retry_md = self._chat(
                         map_system,
@@ -898,17 +915,19 @@ class UnifiedModelHub:
                     )
                     retry_candidate = self._close_unclosed_fences(clean_note_markdown(retry_md or ""))
                     retry_candidate = repair_minor_anchor_inversions(retry_candidate)
-                    if retry_candidate and anchors_monotonic(retry_candidate):
-                        candidate = retry_candidate
+                    if retry_candidate:
+                        candidate = retry_candidate if (not candidate or anchors_monotonic(retry_candidate)) else candidate
                 except Exception:
                     pass
-            # 模型改写锚点可能乱序；本段原文（chunks[idx]）本身已沿时间轴排好，作为兜底更可靠。
-            # 兜底只做“去垃圾”，绝不截断：截断会把段落拦腰砍断（曾把 0.025mm 砍成 0.0）。
-            if not candidate or not anchors_monotonic(candidate):
+            if candidate:
+                if not anchors_monotonic(candidate):
+                    candidate = repair_all_anchor_inversions(candidate)
+            else:
+                # 仅当接口彻底报错/返回空时才作最后兜底
                 candidate = sanitize_fallback_chunk(chunks[idx])
                 fallback_chunks.append(idx)
             partials_map[idx] = candidate
-            _tick(f"AI 笔记分段提炼 ({idx + 1}/{total_chunks})...")
+            _tick("chunk", total_chunks, "AI 笔记分段提炼")
 
         map_workers = min(3, total_chunks)
         with ThreadPoolExecutor(max_workers=map_workers) as pool:
@@ -928,7 +947,7 @@ class UnifiedModelHub:
             "- 若本节有清晰流程、结构对比或符合数理模型（`fourier`/`damped`/`normal`、`surface`/`vectors`/`orbit`/`gear`），可精准配 1 个 ```mermaid / ```echarts / ```interactive / ```3d 可视化块（切忌滥用）；\n"
             "- 完整保留本段全部知识点、推导过程，只在每个**知识点小节或完整段落最末尾**附带 1 组真实锚点（固定格式 `[MM:SS] [PPT_X]`，不要每行重复贴戳、不要加反引号），严禁删减后半段或捏造时间戳；\n"
             "- **时间轴严格递增**：各小节必须按 `[MM:SS]` 从小到大排列，靠后的时间点绝不能出现在前面；同一时间戳不要重复贴，也不要把前面时间段的语音补到本章末尾；\n"
-            "- **不许重复**：同一个知识点（如“压力角”“机构拆分”）在本章只保留一处，内容合并进同一小节，不要换个标题再写一遍；\n"
+            "- **不许重复与空泛标题**：同一个知识点（如“压力角”“机构拆分”）在本章只保留一处，内容合并进同一小节，不要换个标题再写一遍；严禁使用「核心思想」「课堂讲解要点」「核心定义」等空泛小标题，必须带上具体知识点名称；\n"
             "- 原文里带 `（回看）` 标记的小节，整理后继续保留该标记；\n"
             "- **编号全篇连续**：小节编号按整篇顺序一路往下（不要每章都从“一、”重新开始）；\n"
             "- 不要输出 `#` 一级总标题（总标题由外层统一生成）。"
@@ -961,17 +980,19 @@ class UnifiedModelHub:
                     )
                     retry_candidate = self._close_unclosed_fences(clean_note_markdown(retry_md or ""))
                     retry_candidate = repair_minor_anchor_inversions(retry_candidate)
-                    if retry_candidate and anchors_monotonic(retry_candidate):
-                        candidate = retry_candidate
+                    if retry_candidate:
+                        candidate = retry_candidate if (not candidate or anchors_monotonic(retry_candidate)) else candidate
                 except Exception:
                     pass
-            # 保底：模型有时会把后段内容提前，导致时间戳倒退。检测到就退回“分段提炼原文”，
-            # 它本来是沿时间轴拼的；退回前先清掉表格页的认字碎片，并且绝不截断。
-            if not candidate or not anchors_monotonic(candidate):
+            if candidate:
+                if not anchors_monotonic(candidate):
+                    candidate = repair_all_anchor_inversions(candidate)
+            else:
+                # 仅当接口彻底报错/返回空时才退回分段提炼结果
                 candidate = sanitize_fallback_chunk(combined)
                 fallback_chapters.append(g_idx)
             chapters_map[g_idx] = candidate
-            _tick(f"AI 笔记章节精修 ({g_idx + 1}/{len(chapter_groups)})...")
+            _tick("chapter", len(chapter_groups), "AI 笔记章节精修")
 
         ch_workers = min(3, len(chapter_groups))
         with ThreadPoolExecutor(max_workers=ch_workers) as pool:
@@ -1013,7 +1034,11 @@ class UnifiedModelHub:
         )
 
         final_md = overview_md.rstrip() + "\n\n---\n\n" + "\n\n---\n\n".join(refined_chapters)
-        cleaned_final = normalize_note_structure(self._close_unclosed_fences(final_md))
+        cleaned_final = renumber_note_h2_headings(
+            normalize_note_structure(self._close_unclosed_fences(final_md))
+        )
+        if not anchors_monotonic(cleaned_final):
+            cleaned_final = repair_all_anchor_inversions(cleaned_final)
         return calibrate_slide_anchors(cleaned_final, slides)
 
     @staticmethod

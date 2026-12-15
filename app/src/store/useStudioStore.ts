@@ -74,6 +74,8 @@ export function useStudioStore() {
     () => localStorage.getItem("yanhe_dismissed_update_ver") || ""
   );
   const didAutoCheckUpdateRef = useRef(false);
+  const appUpdateModeRef = useRef<"source" | "packaged">("source");
+  const [updateModeReady, setUpdateModeReady] = useState(false);
   const dismissAppUpdate = (ver: string) => {
     setDismissedUpdateVersion(ver);
     localStorage.setItem("yanhe_dismissed_update_ver", ver);
@@ -616,15 +618,26 @@ export function useStudioStore() {
 
   useEffect(() => {
     let alive = true;
-    window.yanheDesktop?.getUpdateMode?.().then((info) => {
-      if (!alive || !info) return;
-      setAppUpdate((prev) => ({
-        ...prev,
-        mode: info.mode === "packaged" ? "packaged" : "source",
-        localVersion: info.version || prev.localVersion,
-        remoteVersion: info.version || prev.remoteVersion,
-      }));
-    }).catch(() => {});
+    if (!window.yanheDesktop?.getUpdateMode) {
+      setUpdateModeReady(true);
+    } else {
+      window.yanheDesktop.getUpdateMode().then((info) => {
+        if (!alive) return;
+        if (info) {
+          const nextMode = info.mode === "packaged" ? "packaged" : "source";
+          appUpdateModeRef.current = nextMode;
+          setAppUpdate((prev) => ({
+            ...prev,
+            mode: nextMode,
+            localVersion: info.version || prev.localVersion,
+            remoteVersion: info.version || prev.remoteVersion,
+          }));
+        }
+        setUpdateModeReady(true);
+      }).catch(() => {
+        if (alive) setUpdateModeReady(true);
+      });
+    }
 
     const unsub = window.yanheDesktop?.onUpdateEvent?.((ev) => {
       if (!alive || !ev) return;
@@ -1188,13 +1201,20 @@ export function useStudioStore() {
   };
 
   useEffect(() => {
-    if (!config || didAutoCheckUpdateRef.current) return;
+    if (!config || !updateModeReady || didAutoCheckUpdateRef.current) return;
     didAutoCheckUpdateRef.current = true;
     const timer = window.setTimeout(() => {
       void handleCheckAppUpdate(undefined, undefined, undefined, true);
     }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [config]);
+    // 长时间挂机时每 4 小时静默复查一次新版
+    const interval = window.setInterval(() => {
+      void handleCheckAppUpdate(undefined, undefined, undefined, true);
+    }, 4 * 60 * 60 * 1000);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearInterval(interval);
+    };
+  }, [config, updateModeReady]);
 
   const handleResumeSession = async (
     sessionDir: string,
@@ -1929,7 +1949,7 @@ export function useStudioStore() {
     handleCheckAppUpdate,
     handleApplyAppUpdate,
     handleRestartAfterUpdate,
-  } = createAppUpdateActions({ config, appUpdate, setAppUpdate });
+  } = createAppUpdateActions({ config, appUpdate, appUpdateModeRef, setAppUpdate });
 
   return {
     tier,

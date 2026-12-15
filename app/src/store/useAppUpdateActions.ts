@@ -4,9 +4,10 @@ import { ENGINE_URL, toFriendlyError, type AppUpdateState } from "./storeHelpers
 export function createAppUpdateActions(params: {
   config: any;
   appUpdate: AppUpdateState;
+  appUpdateModeRef?: React.MutableRefObject<"source" | "packaged">;
   setAppUpdate: React.Dispatch<React.SetStateAction<AppUpdateState>>;
 }) {
-  const { config, appUpdate, setAppUpdate } = params;
+  const { config, appUpdate, appUpdateModeRef, setAppUpdate } = params;
 
   const handleCheckAppUpdate = async (
     repoOverride?: string,
@@ -33,7 +34,8 @@ export function createAppUpdateActions(params: {
     }
 
     try {
-      if (appUpdate.mode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
+      const currentMode = appUpdateModeRef?.current ?? appUpdate.mode;
+      if (currentMode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
         const res = await window.yanheDesktop.checkPackagedUpdate(
           repo || undefined,
           mirror || undefined
@@ -110,7 +112,8 @@ export function createAppUpdateActions(params: {
     }));
 
     try {
-      if (appUpdate.mode === "packaged" && window.yanheDesktop?.downloadPackagedUpdate) {
+      const currentMode = appUpdateModeRef?.current ?? appUpdate.mode;
+      if (currentMode === "packaged" && window.yanheDesktop?.downloadPackagedUpdate) {
         const res = await window.yanheDesktop.downloadPackagedUpdate(mirror || undefined);
         if (!res.ok) {
           throw new Error(res.message || "下载更新包失败");
@@ -150,7 +153,8 @@ export function createAppUpdateActions(params: {
   };
 
   const handleRestartAfterUpdate = async () => {
-    if (appUpdate.mode === "packaged" && window.yanheDesktop?.installPackagedUpdate) {
+    const currentMode = appUpdateModeRef?.current ?? appUpdate.mode;
+    if (currentMode === "packaged" && window.yanheDesktop?.installPackagedUpdate) {
       await window.yanheDesktop.installPackagedUpdate();
       return;
     }

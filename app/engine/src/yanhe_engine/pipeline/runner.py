@@ -137,6 +137,88 @@ def _apply_course_config_override(cfg: AppConfig, session_root: Path) -> AppConf
     return merged
 
 
+class PipelineProgressMapper:
+    """将各子阶段原始进度按真实耗时权重映射到单调不倒退的 [start, end] 区间。"""
+
+    _BASE_WEIGHTS = {
+        "slides": 18.0,
+        "asr": 32.0,
+        "asr_cleanup": 16.0,
+        "notes": 20.0,
+    }
+    _RAW_RANGES = {
+        "slides": (3.0, 72.0),
+        "hotwords": (72.0, 76.0),
+        "asr": (78.0, 90.5),
+        "asr_cleanup": (91.5, 93.0),
+        "notes": (93.5, 98.0),
+    }
+
+    def __init__(
+        self,
+        *,
+        start_percent: float = 2.0,
+        end_percent: float = 98.0,
+        extract_slides: bool = True,
+        transcribe_asr: bool = True,
+        ai_proofread: bool = True,
+        generate_notes: bool = True,
+    ) -> None:
+        self._start = max(0.0, min(95.0, float(start_percent)))
+        self._end = max(self._start + 1.0, min(99.0, float(end_percent)))
+        self._max_pct = self._start
+
+        enabled: list[tuple[str, float]] = []
+        if extract_slides:
+            enabled.append(("slides", self._BASE_WEIGHTS["slides"]))
+        if transcribe_asr:
+            enabled.append(("asr", self._BASE_WEIGHTS["asr"]))
+        if ai_proofread or transcribe_asr:
+            enabled.append(("asr_cleanup", self._BASE_WEIGHTS["asr_cleanup"]))
+        if generate_notes:
+            enabled.append(("notes", self._BASE_WEIGHTS["notes"]))
+        if not enabled:
+            enabled = [("notes", 1.0)]
+
+        total_w = sum(w for _, w in enabled)
+        span = self._end - self._start
+        self._ranges: dict[str, tuple[float, float]] = {}
+        cursor = self._start
+        for name, w in enabled:
+            nxt = cursor + span * (w / total_w)
+            self._ranges[name] = (cursor, nxt)
+            cursor = nxt
+
+    def map_percent(self, stage: str, raw_percent: float) -> float:
+        s = (stage or "").lower()
+        if s == "done":
+            self._max_pct = 100.0
+            return 100.0
+        if s in ("error", "cancelled"):
+            return round(max(0.0, float(raw_percent)), 1)
+        if s in ("init", "prepare", "fetch", "download", "local", "queued"):
+            mapped = max(self._start, min(self._start + 1.0, float(raw_percent)))
+        elif s == "hotwords":
+            if "slides" in self._ranges:
+                mapped = self._ranges["slides"][1]
+            elif "asr" in self._ranges:
+                mapped = self._ranges["asr"][0]
+            else:
+                mapped = self._start
+        elif s in self._ranges:
+            lo, hi = self._ranges[s]
+            raw_lo, raw_hi = self._RAW_RANGES[s]
+            ratio = (float(raw_percent) - raw_lo) / max(0.1, raw_hi - raw_lo)
+            ratio = max(0.0, min(1.0, ratio))
+            mapped = lo + ratio * (hi - lo)
+        else:
+            mapped = float(raw_percent)
+
+        mapped = min(99.9, max(self._max_pct, mapped))
+        self._max_pct = mapped
+        return round(mapped, 1)
+
+
 def run_phase0_pipeline(
     *,
     video_path: Path,
@@ -153,6 +235,7 @@ def run_phase0_pipeline(
     generate_notes: bool = True,
     force_run: bool = False,
     session_id: str = "",
+    start_percent: float = 2.0,
     on_progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
 ) -> PipelineMetrics:
@@ -168,12 +251,20 @@ def run_phase0_pipeline(
     )
     hub = UnifiedModelHub(cfg.llm, llm_api_key, cancel_event=cancel_event)
 
+    progress_mapper = PipelineProgressMapper(
+        start_percent=start_percent,
+        extract_slides=extract_slides,
+        transcribe_asr=transcribe_asr,
+        ai_proofread=ai_proofread,
+        generate_notes=generate_notes,
+    )
+
     def emit(stage: str, percent: float, message: str, **extra: Any) -> None:
         if on_progress:
             on_progress(
                 {
                     "stage": stage,
-                    "percent": round(percent, 1),
+                    "percent": progress_mapper.map_percent(stage, percent),
                     "message": message,
                     "elapsed_sec": round(time.perf_counter() - t0, 2),
                     **extra,

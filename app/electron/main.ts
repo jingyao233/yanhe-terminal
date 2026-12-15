@@ -368,7 +368,7 @@ async function raceFetchWithMirrors(
     try {
       const resp = await fetch(applyMirrorPrefix(rawUrl, candidates[0]), {
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { "User-Agent": "yanhe-terminal-updater" },
+        headers: { "User-Agent": "yanhe-terminal-updater", "Cache-Control": "no-cache" },
       });
       if (resp.ok) {
         lastHealthyMirror = candidates[0];
@@ -390,7 +390,7 @@ async function raceFetchWithMirrors(
       candidates.map(async (prefix, i) => {
         const resp = await fetch(applyMirrorPrefix(rawUrl, prefix), {
           signal: controllers[i].signal,
-          headers: { "User-Agent": "yanhe-terminal-updater" },
+          headers: { "User-Agent": "yanhe-terminal-updater", "Cache-Control": "no-cache" },
         });
         if (!resp.ok) {
           throw new Error(`HTTP ${resp.status}`);
@@ -542,7 +542,8 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
   let fastPrefix: string | undefined =
     mirrorPrefix && mirrorPrefix !== AUTO_MIRROR ? mirrorPrefix : undefined;
   try {
-    const rawManifestUrl = `https://github.com/${owner}/${repoName}/releases/latest/download/ui-bundle.json`;
+    const cacheBust = Math.floor(Date.now() / 60000);
+    const rawManifestUrl = `https://github.com/${owner}/${repoName}/releases/latest/download/ui-bundle.json?t=${cacheBust}`;
     const raced = await raceFetchWithMirrors(rawManifestUrl, mirrorPrefix, 5500);
     const resp = raced?.resp ?? null;
     if (raced) fastPrefix = raced.prefix;
@@ -673,7 +674,7 @@ ipcMain.handle("app:download-packaged-update", async (_e, mirrorPrefix?: string)
       });
       const resp = await fetchWithMirrorFallback(bundle.downloadUrl, mirrorPrefix, {
         signal: AbortSignal.timeout(120000),
-        headers: { "User-Agent": "yanhe-terminal-updater" },
+        headers: { "User-Agent": "yanhe-terminal-updater", "Cache-Control": "no-cache" },
       });
       if (!resp || !resp.body) {
         throw new Error("下载失败（各线路均不可用），请稍后重试或改用直连");
