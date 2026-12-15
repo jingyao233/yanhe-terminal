@@ -1,87 +1,38 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionDetail } from "../components/WorkbenchView";
 import type { TelemetryEvent } from "../components/TelemetryProgressPanel";
-
-import type { ThemeMode } from "../themeRegistry";
 import { isValidThemeMode } from "../themeRegistry";
 
-export type Tier = "overview" | "courses" | "workbench" | "schedule" | "modules" | "settings";
-export type SourceMode = "yanhe" | "batch" | "local";
-export type { ThemeMode };
-export type BannerTone = "info" | "error";
+import {
+  ENGINE_URL,
+  WS_URL,
+  toFriendlyError,
+  type AppUpdateState,
+  type BannerTone,
+  type CoursePlanItem,
+  type HardwareInfo,
+  type PipelineStepOptions,
+  type ScheduleItemKind,
+  type SourceMode,
+  type ThemeMode,
+  type Tier,
+} from "./storeHelpers";
+import { createAppUpdateActions } from "./useAppUpdateActions";
 
-export interface PipelineStepOptions {
-  extractSlides: boolean;
-  transcribeAsr: boolean;
-  aiProofread: boolean;
-  generateNotes: boolean;
-}
-
-export interface HardwareInfo {
-  gpu_available: boolean;
-  backend: string;
-  device_name: string;
-  vram_mb: number | null;
-  notes: string;
-}
-
-export type ScheduleItemKind = "ddl" | "grading" | "exam" | "plan" | "class" | "study";
-
-export interface CoursePlanItem {
-  id: string;
-  kind: ScheduleItemKind;
-  course_name: string;
-  title: string;
-  date: string;
-  start_time: string;
-  end_time: string;
-  location: string;
-  notes?: string;
-  done?: boolean;
-  confirmed: boolean;
-  source: "manual" | "auto";
-}
-
-export interface AppUpdateState {
-  mode: "source" | "packaged";
-  localVersion: string;
-  remoteVersion: string;
-  hasUpdate: boolean;
-  updateKind?: "ui_bundle" | "full_installer" | "none";
-  status: "idle" | "checking" | "available" | "updating" | "ready_restart" | "error";
-  percent: number;
-  message: string;
-  releaseNotes: string;
-  downloadUrl: string;
-}
-
-export const ENGINE_URL = window.yanheDesktop?.engineUrl ?? "http://127.0.0.1:18765";
-export const WS_URL = window.yanheDesktop?.wsUrl ?? "ws://127.0.0.1:18765/ws/progress";
-
-export function toFriendlyError(raw: unknown, fallback = "操作未完成，请稍后重试"): string {
-  const text = typeof raw === "string" ? raw : raw instanceof Error ? raw.message : "";
-  const cleaned = text.trim();
-  if (!cleaned) return fallback;
-  const lower = cleaned.toLowerCase();
-  if (lower.includes("failed to fetch") || lower.includes("networkerror") || lower.includes("load failed")) {
-    return "无法连接后台引擎，请确认后台服务正在运行";
-  }
-  if (lower.includes("permission pre-flight rejected") || lower.includes("allowed=false")) {
-    return "延河课堂权限校验未通过（Token 可能已过期/未配置，或当前账号无权观看该课次），请前往「系统设置」重新保存延河课堂 Token 后重试";
-  }
-  if (lower.includes("traceback") || /file\s+"[^"]+"/i.test(cleaned) || /[a-z]:\\[^\s]+/i.test(cleaned)) {
-    const firstChineseLine = cleaned
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .find((l) => /[\u4e00-\u9fa5]/.test(l) && !/file\s+"/i.test(l) && !/[a-z]:\\/i.test(l));
-    return firstChineseLine ? firstChineseLine.slice(0, 100) : fallback;
-  }
-  const firstLine = cleaned.split(/\r?\n/)[0].trim();
-  if (/^[a-z0-9_.\s:/-]+$/i.test(firstLine) && !/[\u4e00-\u9fa5]/.test(firstLine)) {
-    return fallback;
-  }
-  return firstLine.slice(0, 120);
-}
+export {
+  ENGINE_URL,
+  WS_URL,
+  toFriendlyError,
+  type AppUpdateState,
+  type BannerTone,
+  type CoursePlanItem,
+  type HardwareInfo,
+  type PipelineStepOptions,
+  type ScheduleItemKind,
+  type SourceMode,
+  type ThemeMode,
+  type Tier,
+};
 
 export function useStudioStore() {
   const [tier, setTier] = useState<Tier>("overview");
@@ -1974,156 +1925,11 @@ export function useStudioStore() {
     return false;
   };
 
-  const handleCheckAppUpdate = async (
-    repoOverride?: string,
-    branchOverride?: string,
-    mirrorOverride?: string,
-    silent = false
-  ) => {
-    const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
-    const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
-    const mirror = (
-      mirrorOverride ??
-      config?.update?.mirror_prefix ??
-      localStorage.getItem("yanhe_update_mirror") ??
-      ""
-    ).trim();
-
-    if (!silent) {
-      setAppUpdate((prev) => ({
-        ...prev,
-        status: "checking",
-        percent: 0,
-        message: mirror ? "正在通过加速镜像检查最新版本..." : "正在连接 GitHub 检查最新版本...",
-      }));
-    }
-
-    try {
-      if (appUpdate.mode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
-        const res = await window.yanheDesktop.checkPackagedUpdate(
-          repo || undefined,
-          mirror || undefined
-        );
-        if (silent && !res.ok) return;
-        setAppUpdate((prev) => ({
-          ...prev,
-          localVersion: res.local_version || prev.localVersion,
-          remoteVersion: res.remote_version || prev.localVersion,
-          hasUpdate: Boolean(res.has_update),
-          updateKind: res.update_kind ?? "none",
-          status: res.ok ? (res.has_update ? "available" : "idle") : "error",
-          releaseNotes: res.release_notes || "",
-          downloadUrl: "",
-          message: res.message || "检查完成",
-        }));
-        return;
-      }
-
-      const params = new URLSearchParams();
-      if (repo) params.set("repo", repo);
-      if (branch) params.set("branch", branch);
-      if (mirror) params.set("mirror_prefix", mirror);
-      const res = await fetch(`${ENGINE_URL}/api/system/update/check?${params.toString()}`);
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.detail || `检查更新失败（状态码 ${res.status}）`);
-      }
-      if (silent && !data.ok) return;
-      setAppUpdate((prev) => ({
-        ...prev,
-        localVersion: data.local_version || prev.localVersion,
-        remoteVersion: data.remote_version || prev.localVersion,
-        hasUpdate: Boolean(data.has_update),
-        status: data.ok ? (data.has_update ? "available" : "idle") : "error",
-        releaseNotes: data.release_notes || "",
-        downloadUrl: data.download_url || "",
-        message: data.message || "检查完成",
-      }));
-    } catch (err) {
-      if (silent) return;
-      setAppUpdate((prev) => ({
-        ...prev,
-        status: "error",
-        message: toFriendlyError(err, "检查更新失败，请确认网络或仓库配置"),
-      }));
-    }
-  };
-
-  const handleApplyAppUpdate = async (
-    repoOverride?: string,
-    branchOverride?: string,
-    mirrorOverride?: string
-  ) => {
-    const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
-    const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
-    const mirror = (
-      mirrorOverride ??
-      config?.update?.mirror_prefix ??
-      localStorage.getItem("yanhe_update_mirror") ??
-      ""
-    ).trim();
-
-    setAppUpdate((prev) => ({
-      ...prev,
-      status: "updating",
-      percent: 5,
-      message:
-        prev.mode === "packaged"
-          ? prev.updateKind === "ui_bundle"
-            ? "正在启动轻量界面包下载..."
-            : "正在启动完整安装包下载..."
-          : "正在准备下载最新源码...",
-    }));
-
-    try {
-      if (appUpdate.mode === "packaged" && window.yanheDesktop?.downloadPackagedUpdate) {
-        const res = await window.yanheDesktop.downloadPackagedUpdate(mirror || undefined);
-        if (!res.ok) {
-          throw new Error(res.message || "下载更新包失败");
-        }
-        return;
-      }
-
-      const res = await fetch(`${ENGINE_URL}/api/system/update/apply`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          download_url: appUpdate.downloadUrl,
-          repo,
-          branch,
-          mirror_prefix: mirror,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data?.detail || `更新失败（状态码 ${res.status}）`);
-      }
-      setAppUpdate((prev) => ({
-        ...prev,
-        status: "ready_restart",
-        percent: 100,
-        remoteVersion: data.new_version || prev.remoteVersion,
-        hasUpdate: false,
-        message: `源码已更新并重新编译完成（共更新 ${data.updated_files ?? 0} 个文件），点击「立即重启生效」即可使用新版！`,
-      }));
-    } catch (err) {
-      setAppUpdate((prev) => ({
-        ...prev,
-        status: "error",
-        message: toFriendlyError(err, "自动更新未完成，原软件未受影响，请稍后重试"),
-      }));
-    }
-  };
-
-  const handleRestartAfterUpdate = async () => {
-    if (appUpdate.mode === "packaged" && window.yanheDesktop?.installPackagedUpdate) {
-      await window.yanheDesktop.installPackagedUpdate();
-      return;
-    }
-    if (window.yanheDesktop?.relaunchApp) {
-      await window.yanheDesktop.relaunchApp();
-    }
-  };
+  const {
+    handleCheckAppUpdate,
+    handleApplyAppUpdate,
+    handleRestartAfterUpdate,
+  } = createAppUpdateActions({ config, appUpdate, setAppUpdate });
 
   return {
     tier,

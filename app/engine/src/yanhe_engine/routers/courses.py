@@ -334,10 +334,19 @@ def api_save_course_glossary(body: dict[str, Any]) -> dict[str, Any]:
 @router.post("/api/notes/mindmap")
 def api_session_mindmap(body: dict[str, Any]) -> dict[str, Any]:
     from yanhe_engine.pipeline.mindmap import build_session_mindmap
+    from yanhe_engine.pipeline.model_hub import UnifiedModelHub
 
     sdir = ctx.assert_in_root(str(body.get("session_dir", "")))
     notes_md = body.get("notes_markdown")
-    tree = build_session_mindmap(sdir, notes_markdown=str(notes_md) if isinstance(notes_md, str) else None)
+    refresh = bool(body.get("refresh", False))
+    cfg = ctx.config_mgr.load_global()
+    hub = UnifiedModelHub(cfg.llm, ctx.secret_store.get_llm_api_key())
+    tree = build_session_mindmap(
+        sdir,
+        notes_markdown=str(notes_md) if isinstance(notes_md, str) else None,
+        hub=hub,
+        refresh=refresh,
+    )
     return {"session_dir": str(sdir), "tree": tree}
 
 

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from "react";
 import type { PipelineStepOptions, SourceMode } from "../store/useStudioStore";
+import { TechTooltip } from "./TechTooltip";
 
 export interface TelemetryEvent {
   stage: string;
@@ -158,12 +159,11 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
           {isBatchMode &&
             typeof progress.prefetch_index === "number" &&
             progress.prefetch_index > (progress.item_index ?? 1) && (
-              <span
-                title={progress.prefetch_label || progress.prefetch_message || "后台预下载下一节"}
-                className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[10px] text-[var(--rl-muted)]"
-              >
-                PREFETCH // {progress.prefetch_index}/{progress.prefetch_total ?? progress.item_total} · {(progress.prefetch_percent ?? 0).toFixed(0)}%
-              </span>
+              <TechTooltip compact label={progress.prefetch_label || progress.prefetch_message || "后台预下载下一节"}>
+                <span className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[10px] text-[var(--rl-muted)]">
+                  PREFETCH // {progress.prefetch_index}/{progress.prefetch_total ?? progress.item_total} · {(progress.prefetch_percent ?? 0).toFixed(0)}%
+                </span>
+              </TechTooltip>
             )}
           {running && (
             <span className="text-[11px] text-[var(--rl-muted)]">

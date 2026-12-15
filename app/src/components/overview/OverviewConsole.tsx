@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, FileVideo, Globe, HelpCircle, ListChecks, Play, ShieldCheck } from "lucide-react";
+import { ChevronDown, FileVideo, Globe, ListChecks, Play, ShieldCheck } from "lucide-react";
 import { RhineCheckbox, RhinePanelFrame, RhineReticle, RhineRollingDigits } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import { TelemetryProgressPanel, type TelemetryEvent } from "../TelemetryProgressPanel";
@@ -109,8 +109,31 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
     motionDecor ? { duration: 0.24, delay, ease: SERENE_EASE } : { duration: 0 };
 
   const [optionalImportOpen, setOptionalImportOpen] = useState(false);
-  const [idGuideOpen, setIdGuideOpen] = useState(false);
   const [batchPaused, setBatchPaused] = useState(false);
+
+  const recentCourses = useMemo(() => {
+    const getCourseTime = (c: any): string => {
+      if (c?.latest_processed_at) return String(c.latest_processed_at);
+      let latest = "";
+      for (const s of c?.sessions ?? []) {
+        const ts = String(s?.processed_at || s?.meta?.processed_at || "");
+        if (ts > latest) latest = ts;
+      }
+      return latest;
+    };
+    const getSessTime = (s: any): string =>
+      String(s?.processed_at || s?.meta?.processed_at || "");
+
+    return [...courses]
+      .sort((a, b) => getCourseTime(b).localeCompare(getCourseTime(a)))
+      .slice(0, 4)
+      .map((c) => ({
+        ...c,
+        recentSessions: [...(c?.sessions ?? [])]
+          .sort((a, b) => getSessTime(b).localeCompare(getSessTime(a)))
+          .slice(0, 3),
+      }));
+  }, [courses]);
 
   const extractYanheId = (raw: string, kind: "session" | "course"): string => {
     const text = raw.trim();
@@ -211,7 +234,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
-              <TechTooltip termKey="local_transcript_upload">
+              <TechTooltip compact label="导入已有逐字稿文件，跳过语音转写">
                 {transcriptLabel}
               </TechTooltip>
             </label>
@@ -477,21 +500,11 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
               {sourceMode === "yanhe" && (
             <div className="mt-5 space-y-3.5">
               <div>
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <label className="block text-xs font-medium text-[var(--rl-ink-2)]">
-                    <TechTooltip termKey="yanhe_session_id">
-                      视频码 / 课次编号 (session_id)
-                    </TechTooltip>
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setIdGuideOpen((v) => !v)}
-                    className="flex items-center gap-1 font-mono-tech text-[11px] text-[var(--rl-accent)] hover:underline"
-                  >
-                    <HelpCircle className="h-3.5 w-3.5" />
-                    <span>{idGuideOpen ? "收起引导" : "如何获取视频码"}</span>
-                  </button>
-                </div>
+                <label className="mb-1.5 block text-xs font-medium text-[var(--rl-ink-2)]">
+                  <TechTooltip termKey="yanhe_session_id">
+                    视频码 / 课次编号 (session_id)
+                  </TechTooltip>
+                </label>
                 <div className="flex gap-2">
                   <input
                     value={yanheSessionId}
@@ -509,17 +522,6 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                     <ShieldCheck className="h-4 w-4 text-[var(--rl-accent)]" /> 校验课次
                   </button>
                 </div>
-                {idGuideOpen && (
-                  <div className="mt-2 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
-                    <div className="font-mono-tech text-[10px] font-semibold text-[var(--rl-accent)]">
-                      GUIDE // 视频码 (session_id) 获取方式
-                    </div>
-                    <div>1. 在浏览器打开延河课堂并进入目标课次的回放页面。</div>
-                    <div>
-                      2. 查看顶部地址栏网址中的数字（例如 <code className="bg-[var(--rl-field)] px-1">.../video/957387</code> 或 <code className="bg-[var(--rl-field)] px-1">?session_id=957387</code>），直接复制整条网址粘贴到上方输入框即可自动提取。
-                    </div>
-                  </div>
-                )}
               </div>
 
               {renderOptionalImportDropdown("导入老师课件（可选，跳过视频抽帧）", "导入本地逐字稿（可选，免重复转写）")}
@@ -564,16 +566,8 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
 
               {batchSubMode === "course" ? (
                 <>
-                  <div className="flex items-center justify-between text-[11px] text-[var(--rl-muted)]">
-                    <span>输入课程主页链接或课程码 (course_id)</span>
-                    <button
-                      type="button"
-                      onClick={() => setIdGuideOpen((v) => !v)}
-                      className="flex items-center gap-1 font-mono-tech text-[11px] text-[var(--rl-accent)] hover:underline"
-                    >
-                      <HelpCircle className="h-3.5 w-3.5" />
-                      <span>{idGuideOpen ? "收起引导" : "如何获取课程码"}</span>
-                    </button>
+                  <div className="text-[11px] text-[var(--rl-muted)]">
+                    输入课程主页链接或课程码 (course_id)
                   </div>
                   <div className="flex gap-2">
                     <input
@@ -589,17 +583,6 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                       读取课次
                     </button>
                   </div>
-                  {idGuideOpen && (
-                    <div className="border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
-                      <div className="font-mono-tech text-[10px] font-semibold text-[var(--rl-accent)]">
-                        GUIDE // 课程码 (course_id) 获取方式
-                      </div>
-                      <div>1. 在延河课堂进入某门课的“课程主页”（列出所有周次视频的页面）。</div>
-                      <div>
-                        2. 查看网址里的数字（例如 <code className="bg-[var(--rl-field)] px-1">.../course/25103</code> 或 <code className="bg-[var(--rl-field)] px-1">?course_id=25103</code>），直接复制整条网址粘贴到上方即可自动识别。
-                      </div>
-                    </div>
-                  )}
                   {courseSessions.length > 0 && (
                     <div className="max-h-36 space-y-1 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-field)] p-2">
                       {courseSessions.map((s) => {
@@ -866,14 +849,14 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
             </button>
           </div>
           <div className="mt-3.5 space-y-3">
-            {courses.length === 0 ? (
+            {recentCourses.length === 0 ? (
               <div className="py-8 text-center text-xs text-[var(--rl-muted)]">暂无课程档案</div>
             ) : (
-              courses.slice(0, 4).map((c, idx) => (
-                <div key={idx} className="border border-[var(--rl-line)] bg-[var(--rl-field)] p-3">
+              recentCourses.map((c, idx) => (
+                <div key={c.path || idx} className="border border-[var(--rl-line)] bg-[var(--rl-field)] p-3">
                   <div className="text-sm font-bold text-[var(--rl-ink)]">{c.course_name}</div>
                   <div className="mt-2 space-y-1.5">
-                    {c.sessions?.slice(0, 3).map((s: any, sIdx: number) => (
+                    {c.recentSessions.map((s: any, sIdx: number) => (
                       <button
                         key={sIdx}
                         onClick={() => onOpenSession(s.path)}

@@ -204,7 +204,7 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                     <div className="truncate text-lg font-bold text-[var(--rl-ink)]">
                       {c.course_name}
                     </div>
-                    <TechTooltip termKey="archive_real_rename">
+                    <TechTooltip compact label="重命名课程（同步修改本地文件夹）">
                       <button
                         onClick={() => {
                           setEditingCoursePath(c.path);
@@ -231,7 +231,6 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                   const timeBadge = s.meta?.time_slot || s.label;
                   const isSkippedEmpty = Boolean(s.skipped_empty || s.meta?.skipped_empty);
                   const isInterrupted = Boolean(s.interrupted || s.meta?.status === "interrupted");
-                  const skipReason = String(s.skip_reason || s.meta?.skip_reason || "NO SLIDES OR AUDIO DETECTED");
                   return (
                     <div
                       key={s.path || sIdx}
@@ -253,7 +252,7 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                       className="space-y-1.5"
                     >
                       <div className="rl-card-interactive group flex w-full items-center justify-between border border-[var(--rl-line)] bg-[var(--rl-field)] transition-all duration-200 hover:border-[var(--rl-accent)] hover:bg-[var(--rl-surface)]">
-                        <TechTooltip termKey="archive_drag_sort">
+                        <TechTooltip compact label="拖动排序或跨课程拖拽归类">
                           <span className="cursor-grab pl-2 text-[var(--rl-muted)] opacity-50 group-hover:opacity-100">
                             <GripVertical className="h-3.5 w-3.5" />
                           </span>
@@ -290,35 +289,40 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                         ) : (
                           <button
                             onClick={() => onOpenSession(s.path)}
-                            className="min-w-0 flex-1 px-2.5 py-2.5 text-left"
+                            className="min-w-0 flex-1 px-2.5 py-2 text-left"
                           >
-                            <div className="flex items-center gap-1.5">
-                              <span className="truncate text-sm font-semibold text-[var(--rl-ink)]">
+                            <TechTooltip compact label={primaryTitle}>
+                              <div className="truncate text-sm font-semibold text-[var(--rl-ink)]">
                                 {primaryTitle}
-                              </span>
-                              {isSkippedEmpty && (
-                                <span
-                                  title={skipReason}
-                                  className="shrink-0 border border-amber-500/60 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-amber-500"
-                                >
-                                  SKIP // 空课
-                                </span>
-                              )}
-                              {!isSkippedEmpty && isInterrupted && (
-                                <span className="shrink-0 border border-sky-500/60 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-sky-500">
-                                  PAUSE // 可续跑
-                                </span>
-                              )}
-                            </div>
-                            {timeBadge !== primaryTitle && (
-                              <div className="mt-0.5 truncate font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)]">
-                                {timeBadge}
+                              </div>
+                            </TechTooltip>
+                            {(timeBadge !== primaryTitle || isSkippedEmpty || isInterrupted) && (
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                {timeBadge !== primaryTitle && (
+                                  <span className="truncate font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)]">
+                                    {timeBadge}
+                                  </span>
+                                )}
+                                {isSkippedEmpty && (
+                                  <TechTooltip termKey="session_skip_empty">
+                                    <span className="shrink-0 border border-amber-500/60 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-amber-500">
+                                      SKIP // 空课
+                                    </span>
+                                  </TechTooltip>
+                                )}
+                                {!isSkippedEmpty && isInterrupted && (
+                                  <TechTooltip termKey="session_pause_resume">
+                                    <span className="shrink-0 border border-sky-500/60 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-sky-500">
+                                      PAUSE // 可续跑
+                                    </span>
+                                  </TechTooltip>
+                                )}
                               </div>
                             )}
                           </button>
                         )}
                         <div className="flex shrink-0 items-center gap-1 pr-2">
-                          <TechTooltip termKey="archive_real_rename">
+                          <TechTooltip compact label="重命名课次（同步修改本地文件夹）">
                             <button
                               onClick={() => {
                                 setEditingSessionPath(s.path);
@@ -358,12 +362,14 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                               {isSkippedEmpty ? "强制解析" : isInterrupted ? "继续处理" : <RotateCcw className="h-3 w-3" />}
                             </button>
                           </TechTooltip>
-                          <button
-                            onClick={() => onOpenSession(s.path)}
-                            className="px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-[var(--rl-accent)] transition-transform group-hover:translate-x-0.5"
-                          >
-                            进入 →
-                          </button>
+                          <TechTooltip compact label="进入学习工作台">
+                            <button
+                              onClick={() => onOpenSession(s.path)}
+                              className="px-1.5 py-0.5 font-mono-tech text-[11px] font-semibold text-[var(--rl-accent)] transition-transform group-hover:translate-x-0.5"
+                            >
+                              进入 →
+                            </button>
+                          </TechTooltip>
                           <TechTooltip compact label="删除该节课程（点击两次确认）">
                             <button
                               onClick={() => onDeleteSession(s.path, primaryTitle)}

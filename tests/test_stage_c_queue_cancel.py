@@ -53,7 +53,7 @@ def test_storage_hides_downloading_and_marks_interrupted(tmp_path: Path):
 
 def test_batch_single_item_completes_without_99_hang(tmp_path: Path, monkeypatch):
     store = LocalStore(tmp_path)
-    monkeypatch.setattr(pipe_router.ctx, "_store", store)
+    monkeypatch.setattr(type(pipe_router.ctx), "store", property(lambda _self: store))
     monkeypatch.setattr(pipe_router.ctx.secret_store, "get_yanhe_token", lambda: "tok")
     monkeypatch.setattr(pipe_router.ctx.secret_store, "set_yanhe_token", lambda _t: None)
     monkeypatch.setattr(pipe_router.ctx.secret_store, "get_llm_api_key", lambda: "")
@@ -113,7 +113,7 @@ def test_batch_single_item_completes_without_99_hang(tmp_path: Path, monkeypatch
 
 def test_batch_prefetch_limit_and_cancel_cleanup(tmp_path: Path, monkeypatch):
     store = LocalStore(tmp_path)
-    monkeypatch.setattr(pipe_router.ctx, "_store", store)
+    monkeypatch.setattr(type(pipe_router.ctx), "store", property(lambda _self: store))
     monkeypatch.setattr(pipe_router.ctx.secret_store, "get_yanhe_token", lambda: "tok")
     monkeypatch.setattr(pipe_router.ctx.secret_store, "set_yanhe_token", lambda _t: None)
     monkeypatch.setattr(pipe_router.ctx.secret_store, "get_llm_api_key", lambda: "")

@@ -853,16 +853,17 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
               )}
               <div className="flex items-center gap-3 font-mono-tech text-[11px]">
                 {activeSession?.skipped_empty || activeSession?.meta?.skipped_empty ? (
-                  <span
-                    title={activeSession?.skip_reason || activeSession?.meta?.skip_reason || ""}
-                    className="border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-500"
-                  >
-                    ○ SKIP // 空课已拦截
-                  </span>
+                  <TechTooltip termKey="session_skip_empty">
+                    <span className="border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-500">
+                      ○ SKIP // 空课已拦截
+                    </span>
+                  </TechTooltip>
                 ) : activeSession?.interrupted || activeSession?.meta?.status === "interrupted" ? (
-                  <span className="border border-sky-500/60 bg-sky-500/10 px-2 py-0.5 font-bold text-sky-500">
-                    ◐ PAUSE // 断点可续跑
-                  </span>
+                  <TechTooltip termKey="session_pause_resume">
+                    <span className="border border-sky-500/60 bg-sky-500/10 px-2 py-0.5 font-bold text-sky-500">
+                      ◐ PAUSE // 断点可续跑
+                    </span>
+                  </TechTooltip>
                 ) : (
                   <span className={activeSession?.has_notes ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
                     {activeSession?.has_notes ? "● 已归档笔记" : "○ 待解析"}

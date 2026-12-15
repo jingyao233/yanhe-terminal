@@ -489,7 +489,7 @@ function renderInlineMathAndText(text: string): string {
 
   let masked = normalized.replace(
     /`([^`]+)`/g,
-    (_m, code) => stash(`<code class="bg-black/10 px-1 py-0.5 font-mono-tech text-[12.5px]">${escapeHtml(code)}</code>`)
+    (_m, code) => stash(`<code class="border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-1 py-0.5 font-mono-tech text-[12.5px]">${escapeHtml(code)}</code>`)
   );
   masked = masked.replace(/\$\$([^$\n]+?)\$\$/g, (_m, tex) => stash(renderKatexSafe(tex, false)));
   masked = masked.replace(/\\\(([\s\S]+?)\\\)/g, (_m, tex) => stash(renderKatexSafe(tex, false)));
@@ -500,7 +500,7 @@ function renderInlineMathAndText(text: string): string {
     .replace(
       new RegExp("\\[(\\d{1,3}):(\\d{2})\\]", "g"),
       (_m, mm, ss) =>
-        `<button type="button" title="定位视频 ${mm}:${ss}" data-seek-sec="${Number(mm) * 60 + Number(ss)}" class="ml-1 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">@${mm}:${ss}</button>`
+        `<button type="button" data-seek-sec="${Number(mm) * 60 + Number(ss)}" class="ml-1 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">@${mm}:${ss}</button>`
     )
     .replace(
       new RegExp(SLIDE_ANCHOR_SRC, "gi"),
@@ -508,13 +508,13 @@ function renderInlineMathAndText(text: string): string {
         const { head, tail, isRange } = parseSlideAnchor(whole);
         if (!head) return whole;
         if (!isRange || tail === head) {
-          return `<button type="button" title="定位 PPT 第 ${head} 页" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>`;
+          return `<button type="button" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>`;
         }
         return (
           `<span class="ml-0.5 inline-flex items-center font-mono-tech text-[11px] tabular-nums">` +
-          `<button type="button" title="定位范围首页：PPT 第 ${head} 页" data-seek-slide="${head}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>` +
+          `<button type="button" data-seek-slide="${head}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>` +
           `<span class="text-[var(--rl-muted)] opacity-45">–</span>` +
-          `<button type="button" title="定位范围末页：PPT 第 ${tail} 页" data-seek-slide="${tail}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${tail}</button>` +
+          `<button type="button" data-seek-slide="${tail}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${tail}</button>` +
           `</span>`
         );
       }
@@ -679,32 +679,49 @@ export const RichNotePreview: React.FC<{
                   }
                 }
 
+                const headingMatch = t.match(/^(#{1,6})\s+(.+)$/);
                 if (t === "---") {
                   nodes.push(<div key={i} className="my-3 h-px w-full bg-[var(--rl-line-strong)]" />);
-                } else if (t.startsWith("### ")) {
-                  nodes.push(
-                    <h3
-                      key={i}
-                      className="pt-2 text-base font-bold text-[var(--rl-ink)]"
-                      dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(t.slice(4)) }}
-                    />
-                  );
-                } else if (t.startsWith("## ")) {
-                  nodes.push(
-                    <h2
-                      key={i}
-                      className="border-b border-[var(--rl-line)] pt-3 pb-1 text-lg font-bold text-[var(--rl-ink)]"
-                      dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(t.slice(3)) }}
-                    />
-                  );
-                } else if (t.startsWith("# ")) {
-                  nodes.push(
-                    <h1
-                      key={i}
-                      className="pt-2 text-xl font-bold text-[var(--rl-accent)]"
-                      dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(t.slice(2)) }}
-                    />
-                  );
+                } else if (headingMatch) {
+                  const level = headingMatch[1].length;
+                  const headingText = headingMatch[2];
+                  if (level === 1) {
+                    nodes.push(
+                      <h1
+                        key={i}
+                        className="pt-2 text-xl font-bold text-[var(--rl-accent)]"
+                        dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(headingText) }}
+                      />
+                    );
+                  } else if (level === 2) {
+                    nodes.push(
+                      <h2
+                        key={i}
+                        className="border-b border-[var(--rl-line)] pt-3 pb-1 text-lg font-bold text-[var(--rl-ink)]"
+                        dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(headingText) }}
+                      />
+                    );
+                  } else if (level === 3) {
+                    nodes.push(
+                      <h3
+                        key={i}
+                        className="pt-2 text-base font-bold text-[var(--rl-ink)]"
+                        dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(headingText) }}
+                      />
+                    );
+                  } else {
+                    const cls =
+                      level === 4
+                        ? "pt-1.5 text-[15px] font-bold text-[var(--rl-ink)]"
+                        : "pt-1 text-sm font-semibold text-[var(--rl-ink-2)]";
+                    nodes.push(
+                      <h4
+                        key={i}
+                        className={cls}
+                        dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(headingText) }}
+                      />
+                    );
+                  }
                 } else if (t.startsWith(">")) {
                   const content = t.slice(1).trim();
                   const calloutMatch = content.match(/^\[!(IMPORTANT|TIP|WARNING|NOTE)\]\s*(.*)$/i);

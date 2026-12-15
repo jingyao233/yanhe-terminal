@@ -107,13 +107,16 @@ def test_batch_prefetch_does_not_overwrite_main_progress(monkeypatch, tmp_path) 
     monkeypatch.setattr(
         pl_router.ctx.store,
         "session_paths",
-        lambda sem, course, label: types.SimpleNamespace(
+        lambda sem, course, label, create=True: types.SimpleNamespace(
             root=tmp_path / label,
             media=tmp_path / label / "media",
+            meta_file=tmp_path / label / "meta.json",
+            notes=tmp_path / label / "notes",
+            ensure_dirs=lambda: None,
         ),
     )
 
-    def _fake_fetch(*, session_id: str, token: str, output_dir: Path, on_progress=None) -> Path:
+    def _fake_fetch(*, session_id: str, token: str, output_dir: Path, on_progress=None, cancel_event=None) -> Path:
         if on_progress:
             on_progress({"stage": "fetch", "percent": 10.0, "message": f"下载_{session_id}"})
         return output_dir / "vga.mp4"

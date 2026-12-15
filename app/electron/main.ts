@@ -6,6 +6,7 @@ import path from "node:path";
 import fs from "node:fs";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { buildMirrorOrder, downloadFileWithMirrors } from "./chunkDownloader";
 
 let mainWindow: BrowserWindow | null = null;
 let engineProcess: ChildProcess | null = null;
@@ -218,7 +219,17 @@ interface PendingUiBundleInfo {
   downloadUrl: string;
 }
 
+interface PendingFullInstallerInfo {
+  version: string;
+  fileName: string;
+  downloadUrl: string;
+  sha512?: string;
+  size?: number;
+}
+
 let pendingUiBundle: PendingUiBundleInfo | null = null;
+let pendingFullInstaller: PendingFullInstallerInfo | null = null;
+let downloadedInstallerPath: string | null = null;
 let pendingInstallMode: "ui_bundle" | "full_installer" = "full_installer";
 
 function getLocalBaseHash(): string | null {
@@ -430,6 +441,29 @@ function parseRepoSlug(repo?: string): { owner: string; repoName: string } {
   return { owner: DEFAULT_GITHUB_OWNER, repoName: DEFAULT_GITHUB_REPO };
 }
 
+function formatReleaseNotesText(raw: unknown): string {
+  const str = typeof raw === "string"
+    ? raw
+    : Array.isArray(raw)
+      ? raw.map((n: any) => n?.note || "").filter(Boolean).join("\n")
+      : "";
+  if (!str) return "";
+  return str
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|h[1-6]|div|tr)>/gi, "\n")
+    .replace(/<li[^>]*>/gi, "• ")
+    .replace(/<\/li>/gi, "\n")
+    .replace(/<hr\s*\/?>/gi, "────────────────\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
 function sendUpdateEvent(payload: Record<string, unknown>): void {
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send("app:update-event", payload);
@@ -499,6 +533,8 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
   }
 
   pendingUiBundle = null;
+  pendingFullInstaller = null;
+  downloadedInstallerPath = null;
   const { owner, repoName } = parseRepoSlug(repo);
   const localBaseHash = getLocalBaseHash();
 
@@ -585,12 +621,23 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
     ]);
     const remoteVer = res?.updateInfo?.version || localVersion;
     const hasUpdate = Boolean(res?.updateInfo && remoteVer !== localVersion);
+    if (hasUpdate) {
+      const primaryFile = res?.updateInfo?.files?.[0];
+      const rawFileName = primaryFile?.url ? path.basename(primaryFile.url) : `yanhe-terminal-setup-${remoteVer}.exe`;
+      const downloadUrl =
+        primaryFile?.url && /^https?:\/\//i.test(primaryFile.url)
+          ? primaryFile.url
+          : `https://github.com/${owner}/${repoName}/releases/download/v${remoteVer}/${rawFileName}`;
+      pendingFullInstaller = {
+        version: remoteVer,
+        fileName: rawFileName,
+        downloadUrl,
+        sha512: primaryFile?.sha512,
+        size: primaryFile?.size,
+      };
+    }
     const notesRaw = res?.updateInfo?.releaseNotes;
-    const releaseNotes = typeof notesRaw === "string"
-      ? notesRaw
-      : Array.isArray(notesRaw)
-        ? notesRaw.map((n: any) => n?.note || "").filter(Boolean).join("\n")
-        : "";
+    const releaseNotes = formatReleaseNotesText(notesRaw);
     return {
       ok: true,
       local_version: localVersion,
@@ -721,6 +768,61 @@ ipcMain.handle("app:download-packaged-update", async (_e, mirrorPrefix?: string)
     }
   }
 
+  if (pendingFullInstaller) {
+    const installer = pendingFullInstaller;
+    const destPath = path.join(app.getPath("temp"), installer.fileName);
+    let lastPct = 1;
+    try {
+      pendingInstallMode = "full_installer";
+      sendUpdateEvent({
+        type: "progress",
+        percent: 1,
+        message: "正在初始化多段并发下载与镜像测速...",
+      });
+      await downloadFileWithMirrors({
+        rawUrl: installer.downloadUrl,
+        destPath,
+        mirrors: buildMirrorOrder(mirrorPrefix, MIRROR_CANDIDATES),
+        expectedSha512: installer.sha512,
+        expectedSize: installer.size,
+        concurrency: 4,
+        stallTimeoutMs: 8000,
+        minSpeedBytesPerSec: 80 * 1024,
+        userAgent: "yanhe-terminal-updater",
+        onMirrorSwitch: ({ mirror, reason }) => {
+          sendUpdateEvent({
+            type: "progress",
+            percent: lastPct,
+            message: `${reason} → 尝试线路：${mirror}`,
+          });
+        },
+        onProgress: ({ percent, speedBytesPerSec, mirror }) => {
+          lastPct = Math.max(lastPct, percent);
+          const speedText =
+            speedBytesPerSec >= 1048576
+              ? `${(speedBytesPerSec / 1048576).toFixed(2)} MB/s`
+              : `${Math.max(1, Math.round(speedBytesPerSec / 1024))} KB/s`;
+          sendUpdateEvent({
+            type: "progress",
+            percent: lastPct,
+            message: `正在并发下载完整安装包 (${lastPct}% · ${speedText} · ${mirror})...`,
+          });
+        },
+      });
+      downloadedInstallerPath = destPath;
+      sendUpdateEvent({
+        type: "downloaded",
+        percent: 100,
+        version: installer.version,
+        update_kind: "full_installer",
+        message: `新版本 v${installer.version} 完整安装包已就绪（已校验完整性），点击「立即重启安装」即可升级`,
+      });
+      return { ok: true };
+    } catch (err: any) {
+      return { ok: false, message: `下载安装包失败：${err?.message || String(err)}` };
+    }
+  }
+
   try {
     pendingInstallMode = "full_installer";
     await autoUpdater.downloadUpdate();
@@ -835,6 +937,15 @@ ipcMain.handle("app:install-packaged-update", () => {
   }
   if (pendingInstallMode === "ui_bundle") {
     app.relaunch();
+    app.exit(0);
+    return true;
+  }
+  if (downloadedInstallerPath && fs.existsSync(downloadedInstallerPath)) {
+    const child = spawn(downloadedInstallerPath, [], {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.unref();
     app.exit(0);
     return true;
   }

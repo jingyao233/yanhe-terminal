@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { RhinePanelFrame } from "./RhineDecorations";
 import { TechTooltip } from "./TechTooltip";
 import { StudyToolboxPanel } from "./StudyToolboxPanel";
-import { SketchPadModal } from "./SketchPadModal";
 import { WorkbenchToolbar, type ModuleId } from "./workbench/WorkbenchToolbar";
+
+const SketchPadModal = lazy(() =>
+  import("./SketchPadModal").then((m) => ({ default: m.SketchPadModal }))
+);
 import { SlidePreviewPanel } from "./workbench/SlidePreviewPanel";
 import { AskAiPanel } from "./workbench/AskAiPanel";
 import { NoteEditorPanel } from "./workbench/NoteEditorPanel";
@@ -474,9 +477,11 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       {sessionDetail && Boolean(activeSessObj?.interrupted || activeSessObj?.meta?.status === "interrupted") && (
         <div className="flex flex-wrap items-center justify-between gap-3 border border-sky-500/60 bg-sky-500/10 px-4 py-2.5 text-xs">
           <div className="space-y-0.5">
-            <div className="font-mono-tech text-[11px] font-bold text-sky-500">
-              PAUSE // 断点可续跑
-            </div>
+            <TechTooltip termKey="session_pause_resume">
+              <div className="font-mono-tech text-[11px] font-bold text-sky-500">
+                PAUSE // 断点可续跑
+              </div>
+            </TechTooltip>
             <div className="text-[var(--rl-ink)]">
               该课次上次处理中途终止，已保留视频与识别断点，点击即可从断点继续完成。
             </div>
@@ -692,11 +697,15 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           })}
         </div>
       )}
-      <SketchPadModal
-        open={sketchOpen}
-        onClose={() => setSketchOpen(false)}
-        onInsertImage={(dataUrl) => setNotesDraft((p) => `${p}\n\n![手绘草图](${dataUrl})\n`)}
-      />
+      {sketchOpen && (
+        <Suspense fallback={null}>
+          <SketchPadModal
+            open={sketchOpen}
+            onClose={() => setSketchOpen(false)}
+            onInsertImage={(dataUrl) => setNotesDraft((p) => `${p}\n\n![手绘草图](${dataUrl})\n`)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 };

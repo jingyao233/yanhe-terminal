@@ -8,6 +8,8 @@ import shutil
 from pathlib import Path
 from typing import Any, Literal
 
+from yanhe_engine.kernel.jsonio import load_json, load_json_or, read_text_flexible
+
 from yanhe_engine.kernel.storage import build_export_stem
 
 ExportFormat = Literal["pdf", "pptx", "docx", "md", "txt", "srt"]
@@ -26,12 +28,11 @@ def _ordered_slide_export_entries(slides_dir: Path) -> list[dict[str, Any]]:
     idx_file = slides_dir / "slides_index.json"
     if not idx_file.exists():
         return [{"path": p, "notes": ""} for p in sorted(slides_dir.glob("slide_*.png"))]
-    try:
-        data = json.loads(idx_file.read_text(encoding="utf-8"))
-        slides_meta = data.get("slides", [])
-        video_clips = data.get("video_clips", [])
-    except Exception:
+    data = load_json_or(idx_file, {})
+    if not isinstance(data, dict) or not data:
         return [{"path": p, "notes": ""} for p in sorted(slides_dir.glob("slide_*.png"))]
+    slides_meta = data.get("slides", [])
+    video_clips = data.get("video_clips", [])
 
     entries: list[dict[str, Any]] = []
     clips_by_after: dict[str | None, list[dict[str, Any]]] = {}
@@ -196,7 +197,7 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
     if "List Bullet" in doc.styles:
         _apply_docx_fonts(doc.styles["List Bullet"], font_name="Microsoft YaHei", size_pt=10.5, bold=False)
 
-    lines = notes_md_path.read_text(encoding="utf-8-sig").splitlines()
+    lines = read_text_flexible(notes_md_path).splitlines()
     in_fence = False
     fence_lang = ""
     table_buf: list[list[str]] = []
@@ -291,7 +292,7 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
 def export_transcript_srt(transcript_json: Path, out_srt: Path) -> Path:
     if not transcript_json.exists():
         raise RuntimeError("当前课次暂无逐字稿 JSON 可导出 SRT")
-    segs: list[dict[str, Any]] = json.loads(transcript_json.read_text(encoding="utf-8"))
+    segs: list[dict[str, Any]] = load_json(transcript_json)
     lines: list[str] = []
     for idx, seg in enumerate(segs, start=1):
         start_s = float(seg.get("start", seg.get("start_sec", 0.0)))

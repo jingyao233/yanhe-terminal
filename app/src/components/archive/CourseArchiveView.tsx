@@ -1,6 +1,7 @@
 import React, { lazy } from "react";
 import { motion } from "framer-motion";
 import { RhineHeaderTelemetry, RhinePanelFrame } from "../RhineDecorations";
+import { TechTooltip } from "../TechTooltip";
 import { CourseGridView } from "./CourseGridView";
 
 const CourseCassetteCabinet = lazy(() =>
@@ -100,12 +101,11 @@ export const CourseArchiveView: React.FC<CourseArchiveViewProps> = ({
               </button>
             </div>
           )}
-          <span
-            title={downloadRoot}
-            className="max-w-[260px] truncate font-mono-tech text-xs text-[var(--rl-muted)]"
-          >
-            ROOT: {downloadRoot}
-          </span>
+          <TechTooltip compact label={downloadRoot}>
+            <span className="max-w-[260px] truncate font-mono-tech text-xs text-[var(--rl-muted)]">
+              ROOT: {downloadRoot}
+            </span>
+          </TechTooltip>
         </div>
       </div>
 

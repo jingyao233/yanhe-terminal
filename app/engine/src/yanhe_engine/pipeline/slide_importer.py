@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from typing import Any, Callable, Literal
 
+from yanhe_engine.kernel.jsonio import load_json_or
+
 import cv2
 import imagehash
 import numpy as np
@@ -213,13 +215,11 @@ def import_slides_from_file(
     existing_clips: list[dict[str, Any]] = []
     duration_sec = 0.0
     if mode == "append" and slides_idx_path.exists():
-        try:
-            prev_data = json.loads(slides_idx_path.read_text(encoding="utf-8"))
+        prev_data = load_json_or(slides_idx_path, {})
+        if isinstance(prev_data, dict):
             existing_slides = list(prev_data.get("slides", []))
             existing_clips = list(prev_data.get("video_clips", []))
             duration_sec = float(prev_data.get("duration_sec", 0.0) or 0.0)
-        except Exception:
-            existing_slides = []
     elif mode == "replace":
         for old in session_paths.slides.glob("slide_*.png"):
             old.unlink(missing_ok=True)

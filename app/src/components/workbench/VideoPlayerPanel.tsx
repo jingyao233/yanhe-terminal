@@ -123,7 +123,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
               <Sparkles className="h-3.5 w-3.5 text-[var(--rl-accent)]" /> 截图问 AI
             </button>
           )}
-          <TechTooltip termKey="video_capture_frame">
+          <TechTooltip compact label="截取当前视频画面并追加到 PPT 列表">
             <button
               onClick={onCaptureSlide}
               className="flex items-center gap-1 border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"

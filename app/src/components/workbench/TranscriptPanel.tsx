@@ -122,16 +122,25 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       const rect = container.getBoundingClientRect();
       const midY = rect.top + rect.height / 2;
 
+      let lo = 0;
+      let hi = filteredSegments.length - 1;
       let bestIdx = 0;
       let bestDist = Infinity;
-      for (let i = 0; i < filteredSegments.length; i++) {
-        const el = itemRefs.current[i];
-        if (!el) continue;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const el = itemRefs.current[mid];
+        if (!el) break;
         const bRect = el.getBoundingClientRect();
-        const dist = Math.abs(bRect.top + bRect.height / 2 - midY);
+        const itemCenter = bRect.top + bRect.height / 2;
+        const dist = Math.abs(itemCenter - midY);
         if (dist < bestDist) {
           bestDist = dist;
-          bestIdx = i;
+          bestIdx = mid;
+        }
+        if (itemCenter < midY) {
+          lo = mid + 1;
+        } else {
+          hi = mid - 1;
         }
       }
       const seg = filteredSegments[bestIdx];

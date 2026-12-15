@@ -1,10 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Columns2, Eraser, Film, FolderUp, Highlighter, Maximize2, Move, PenTool, RotateCcw, Rows3, Trash2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { Columns2, Film, FolderUp, Maximize2, Rows3, Trash2 } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
+import { SlideLightboxModal } from "./SlideLightboxModal";
 
 interface SlidePreviewPanelProps {
   engineUrl: string;
@@ -31,6 +30,15 @@ interface SlidePreviewPanelProps {
   renderHeader: (extra?: React.ReactNode) => React.ReactNode;
 }
 
+const extractSlideTitle = (ocrText?: string): string => {
+  if (!ocrText) return "";
+  const lines = ocrText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length >= 2 && !/^[\d\s\-./\\|]+$/.test(l));
+  return lines[0] ?? "";
+};
+
 export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   engineUrl,
   sessionDetail,
@@ -56,21 +64,13 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   const [dropTargetSlideId, setDropTargetSlideId] = useState<string | null>(null);
   const [slideImgVer, setSlideImgVer] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [annotTool, setAnnotTool] = useState<"pan" | "red" | "blue" | "highlight" | "eraser">("pan");
   const [annotations, setAnnotations] = useState<Record<string, string>>({});
-  const draggingPanRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
-  const drawingRef = useRef(false);
-  const annotCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const lightboxImgRef = useRef<HTMLImageElement | null>(null);
   const [pendingImportPath, setPendingImportPath] = useState<string | null>(null);
   const [importingSlides, setImportingSlides] = useState(false);
   const cardRefs = useRef<Array<HTMLDivElement | null>>([]);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const ignoreScrollUntilRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const wheelLockUntilRef = useRef(0);
   const videoClips = sessionDetail.video_clips ?? [];
 
   useEffect(() => {
@@ -88,62 +88,6 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
       alive = false;
     };
   }, [engineUrl, sessionDetail.session_dir]);
-
-  useEffect(() => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
-  }, [lightboxIndex]);
-
-  useEffect(() => {
-    const onWinMouseUp = () => {
-      draggingPanRef.current = null;
-      if (drawingRef.current && lightboxIndex !== null && sessionDetail.slides[lightboxIndex]) {
-        drawingRef.current = false;
-        void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
-      }
-    };
-    window.addEventListener("mouseup", onWinMouseUp);
-    return () => window.removeEventListener("mouseup", onWinMouseUp);
-  }, [lightboxIndex, sessionDetail.slides]);
-
-  useEffect(() => {
-    if (lightboxIndex === null) return;
-    const slide = sessionDetail.slides[lightboxIndex];
-    const canvas = annotCanvasRef.current;
-    if (!slide || !canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    const saved = annotations[slide.slide_id];
-    if (saved) {
-      const img = new Image();
-      img.onload = () => {
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-      };
-      img.src = saved;
-    }
-  }, [lightboxIndex, annotations]);
-
-  const persistAnnotationCanvas = async (slideId: string, clear = false) => {
-    const canvas = annotCanvasRef.current;
-    const dataUrl = clear || !canvas ? "" : canvas.toDataURL("image/png");
-    setAnnotations((prev) => {
-      const next = { ...prev };
-      if (dataUrl) next[slideId] = dataUrl;
-      else delete next[slideId];
-      return next;
-    });
-    try {
-      await fetch(`${engineUrl}/api/slides/annotations`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ session_dir: sessionDetail.session_dir, slide_id: slideId, data_url: dataUrl }),
-      });
-    } catch {
-      // ignore network error
-    }
-  };
 
   const fmtSec = (sec: number) => {
     const s = Math.max(0, Math.round(sec));
@@ -179,31 +123,6 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
     setLightboxIndex(null);
     setSlideImgVer((v) => v + 1);
   }, [sessionDetail.session_dir]);
-
-  useEffect(() => {
-    if (lightboxIndex === null) return;
-    const total = sessionDetail.slides.length;
-    if (total === 0) {
-      setLightboxIndex(null);
-      return;
-    }
-    if (lightboxIndex >= total) {
-      setLightboxIndex(total - 1);
-    }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setLightboxIndex(null);
-      } else if (e.key === "ArrowLeft") {
-        e.preventDefault();
-        setLightboxIndex((i) => (i === null ? null : Math.max(0, i - 1)));
-      } else if (e.key === "ArrowRight") {
-        e.preventDefault();
-        setLightboxIndex((i) => (i === null ? null : Math.min(total - 1, i + 1)));
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxIndex, sessionDetail.slides.length]);
 
   const scrollSlideIntoPanel = (slideZeroIdx: number) => {
     const container = scrollContainerRef.current;
@@ -342,7 +261,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                 type="button"
                 disabled={importingSlides}
                 onClick={() => void handlePickImportSlides()}
-                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-0.5 text-[10px] font-medium text-[var(--rl-accent)] transition-colors hover:border-[var(--rl-accent)] disabled:opacity-50"
+                className="flex h-6 items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 text-[11px] font-medium text-[var(--rl-accent)] transition-colors hover:border-[var(--rl-accent)] disabled:opacity-50"
               >
                 <FolderUp className="h-3 w-3" />
                 <span>{importingSlides ? "导入中..." : "导入 PPT"}</span>
@@ -373,20 +292,22 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
               ))}
             </div>
           )}
-          <button
-            onClick={() => setSingleColSlides((v) => !v)}
-            className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--rl-ink-2)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
-          >
-            {singleColSlides ? (
-              <>
-                <Columns2 className="h-3 w-3" /> 切换双列
-              </>
-            ) : (
-              <>
-                <Rows3 className="h-3 w-3" /> 单列大图
-              </>
-            )}
-          </button>
+          <TechTooltip compact label={singleColSlides ? "切换为双列网格视图" : "切换为单列大图视图"}>
+            <button
+              onClick={() => setSingleColSlides((v) => !v)}
+              className="flex h-6 items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 text-[11px] font-medium text-[var(--rl-ink-2)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+            >
+              {singleColSlides ? (
+                <>
+                  <Columns2 className="h-3 w-3" /> 切换双列
+                </>
+              ) : (
+                <>
+                  <Rows3 className="h-3 w-3" /> 单列大图
+                </>
+              )}
+            </button>
+          </TechTooltip>
         </div>
       )}
       {pendingImportPath && (
@@ -439,6 +360,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
             );
           const isLinked = linkedSlideIndex === idx + 1 || isTimeMatch;
           const attachedClips = clipFilter === "all" ? videoClips.filter((c) => c.after_slide_id === sl.slide_id) : [];
+          const titleText = extractSlideTitle(sl.ocr_text);
           return (
           <React.Fragment key={sl.slide_id}>
           <div
@@ -492,77 +414,104 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                 onClick={() => setLightboxIndex(idx)}
                 className="aspect-video w-full cursor-zoom-in object-contain transition-opacity hover:opacity-95"
               />
-              <button
-                type="button"
-                aria-label="放大看高清大图"
-                title="放大看高清大图"
-                onClick={() => setLightboxIndex(idx)}
-                className="absolute right-1.5 bottom-1.5 flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-bg)]/90 px-1.5 py-0.5 text-[10px] text-[var(--rl-ink)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
-              >
-                <Maximize2 className="h-2.5 w-2.5" /> 放大
-              </button>
+              {annotations[sl.slide_id] && (
+                <>
+                  <img
+                    src={annotations[sl.slide_id]}
+                    alt={`${sl.slide_id} 批注`}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  />
+                  <TechTooltip compact label="本页含手写批注">
+                    <span className="pointer-events-auto absolute top-1.5 left-1.5 border border-[var(--rl-accent)]/60 bg-[var(--rl-bg)]/85 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[var(--rl-accent)]">
+                      MARK
+                    </span>
+                  </TechTooltip>
+                </>
+              )}
+              <TechTooltip compact label="放大看高清大图">
+                <button
+                  type="button"
+                  aria-label="放大看高清大图"
+                  onClick={() => setLightboxIndex(idx)}
+                  className="absolute right-1.5 bottom-1.5 flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-bg)]/90 px-1.5 py-0.5 text-[10px] text-[var(--rl-ink)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                >
+                  <Maximize2 className="h-2.5 w-2.5" /> 放大
+                </button>
+              </TechTooltip>
             </div>
             <div className="mt-2 flex items-center justify-between font-mono-tech text-[11px]">
-              <button
-                onClick={() => onSelectSlide(idx + 1)}
-                title="四方联动：点击跳转到对应播放时间与笔记"
-                className="flex items-center gap-2 text-[var(--rl-ink-2)] transition-colors hover:text-[var(--rl-accent)]"
-              >
-                <span className="bg-[var(--rl-surface-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-ink)]">
-                  #{String(idx + 1).padStart(2, "0")}
-                </span>
-                <span>
-                  {sl.slide_id}
-                  {sl.segments[0] ? ` · ${Math.round(sl.segments[0].start_sec)}s` : ""}
-                </span>
-              </button>
+              <TechTooltip compact label="四方联动：点击跳转到对应播放时间与笔记">
+                <button
+                  onClick={() => onSelectSlide(idx + 1)}
+                  className="flex items-center gap-2 text-[var(--rl-ink-2)] transition-colors hover:text-[var(--rl-accent)]"
+                >
+                  <span className="bg-[var(--rl-surface-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-ink)]">
+                    #{String(idx + 1).padStart(2, "0")}
+                  </span>
+                  <span>
+                    {sl.slide_id}
+                    {sl.segments[0] ? ` · ${Math.round(sl.segments[0].start_sec)}s` : ""}
+                  </span>
+                </button>
+              </TechTooltip>
               <div className="flex items-center gap-1.5">
                 {onAskSlide && (
-                  <button
-                    type="button"
-                    aria-label="针对本页 PPT 问 AI"
-                    title="针对本页 PPT 问 AI"
-                    onClick={() => onAskSlide(sl.slide_id, `#${String(idx + 1).padStart(2, "0")} ${sl.slide_id}`)}
-                    className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-accent)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
-                  >
-                    问 AI
-                  </button>
+                  <TechTooltip compact label="针对本页 PPT 问 AI">
+                    <button
+                      type="button"
+                      aria-label="针对本页 PPT 问 AI"
+                      onClick={() => onAskSlide(sl.slide_id, `#${String(idx + 1).padStart(2, "0")} ${sl.slide_id}`)}
+                      className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--rl-accent)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+                    >
+                      问 AI
+                    </button>
+                  </TechTooltip>
                 )}
-                <button
-                  aria-label="增强此页幻灯片对比度"
-                  title="增强此页幻灯片对比度"
-                  onClick={async () => {
-                    const ok = await onEnhanceSlide(sl.slide_id);
-                    if (ok) setSlideImgVer((v) => v + 1);
-                  }}
-                  className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
-                >
-                  增强
-                </button>
-                {idx < sessionDetail.slides.length - 1 && (
+                <TechTooltip compact label="增强此页幻灯片对比度">
                   <button
-                    aria-label="合并此页与下一页幻灯片"
-                    title="合并此页与下一页幻灯片"
+                    aria-label="增强此页幻灯片对比度"
                     onClick={async () => {
-                      const nextId = sessionDetail.slides[idx + 1].slide_id;
-                      const ok = await onMergeSlides(sl.slide_id, nextId);
+                      const ok = await onEnhanceSlide(sl.slide_id);
                       if (ok) setSlideImgVer((v) => v + 1);
                     }}
                     className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
                   >
-                    合并
+                    增强
                   </button>
+                </TechTooltip>
+                {idx < sessionDetail.slides.length - 1 && (
+                  <TechTooltip compact label="合并此页与下一页幻灯片">
+                    <button
+                      aria-label="合并此页与下一页幻灯片"
+                      onClick={async () => {
+                        const nextId = sessionDetail.slides[idx + 1].slide_id;
+                        const ok = await onMergeSlides(sl.slide_id, nextId);
+                        if (ok) setSlideImgVer((v) => v + 1);
+                      }}
+                      className="border border-[var(--rl-line)] px-1.5 py-0.5 text-[10px] text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                    >
+                      合并
+                    </button>
+                  </TechTooltip>
                 )}
-                <button
-                  aria-label="删除此页幻灯片"
-                  title="删除此页幻灯片"
-                  onClick={() => void onDeleteSlide(sl.slide_id)}
-                  className="text-[var(--rl-line-strong)] opacity-60 transition-colors group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red-600"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                <TechTooltip compact label="删除此页幻灯片">
+                  <button
+                    aria-label="删除此页幻灯片"
+                    onClick={() => void onDeleteSlide(sl.slide_id)}
+                    className="text-[var(--rl-line-strong)] opacity-60 transition-colors group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red-600"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </TechTooltip>
               </div>
             </div>
+            {titleText && (
+              <TechTooltip compact label={titleText}>
+                <div className="mt-1 truncate text-[11px] text-[var(--rl-ink-2)]">
+                  {titleText}
+                </div>
+              </TechTooltip>
+            )}
           </div>
           {attachedClips.map((clip) => renderClipCard(clip))}
           </React.Fragment>
@@ -571,290 +520,23 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
         {clipFilter === "clips" && videoClips.filter((c) => Boolean(c.after_slide_id)).map((clip) => renderClipCard(clip))}
       </div>
 
-      {typeof document !== "undefined" &&
-        createPortal(
-          <AnimatePresence>
-            {lightboxIndex !== null && sessionDetail.slides[lightboxIndex] && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-                className="fixed inset-0 z-[9993] flex items-center justify-center bg-black/80 p-6 backdrop-blur-sm"
-                onClick={() => setLightboxIndex(null)}
-              >
-                <motion.div
-                  initial={{ opacity: 0, scale: 0.97 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.97 }}
-                  transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                  className="flex max-h-full w-full max-w-5xl flex-col border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-4 shadow-[0_24px_64px_var(--rl-shadow)]"
-                  onClick={(e) => e.stopPropagation()}
-                >
-              <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rl-line)] pb-2.5">
-                <div className="flex items-center gap-3 font-mono-tech text-xs">
-                  <span className="bg-[var(--rl-signal)] px-2 py-0.5 font-semibold text-[var(--rl-signal-ink)]">
-                    #{String(lightboxIndex + 1).padStart(2, "0")} / {String(sessionDetail.slides.length).padStart(2, "0")}
-                  </span>
-                  <span className="font-semibold text-[var(--rl-ink)]">
-                    {sessionDetail.slides[lightboxIndex].slide_id}
-                  </span>
-                  {sessionDetail.slides[lightboxIndex].segments?.[0] && (
-                    <span className="text-[var(--rl-muted)]">
-                      · {Math.round(sessionDetail.slides[lightboxIndex].segments[0].start_sec)}s
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)]">
-                    <button
-                      type="button"
-                      title="缩小"
-                      onClick={() => setZoom((z) => Math.max(1, Number((z - 0.5).toFixed(1))))}
-                      className="px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
-                    >
-                      <ZoomOut className="h-3.5 w-3.5" />
-                    </button>
-                    <span className="min-w-[42px] text-center font-mono-tech text-[11px] text-[var(--rl-ink)]">
-                      {Math.round(zoom * 100)}%
-                    </span>
-                    <button
-                      type="button"
-                      title="局部放大"
-                      onClick={() => setZoom((z) => Math.min(4, Number((z + 0.5).toFixed(1))))}
-                      className="px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
-                    >
-                      <ZoomIn className="h-3.5 w-3.5" />
-                    </button>
-                    {zoom > 1 && (
-                      <button
-                        type="button"
-                        title="复位缩放与位置"
-                        onClick={() => {
-                          setZoom(1);
-                          setPan({ x: 0, y: 0 });
-                        }}
-                        className="border-l border-[var(--rl-line)] px-2 py-1 text-[var(--rl-muted)] hover:text-[var(--rl-accent)]"
-                      >
-                        <RotateCcw className="h-3 w-3" />
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)]">
-                    {(
-                      [
-                        ["pan", "浏览/拖拽", Move, "text-[var(--rl-ink)]"],
-                        ["red", "红笔标注", PenTool, "text-red-500"],
-                        ["blue", "蓝笔标注", PenTool, "text-sky-500"],
-                        ["highlight", "荧光高亮", Highlighter, "text-amber-500"],
-                        ["eraser", "橡皮擦", Eraser, "text-[var(--rl-muted)]"],
-                      ] as const
-                    ).map(([toolKey, tip, Icon, clr]) => (
-                      <button
-                        key={toolKey}
-                        type="button"
-                        title={tip}
-                        onClick={() => setAnnotTool(toolKey)}
-                        className={`px-2 py-1 transition-colors ${
-                          annotTool === toolKey ? "bg-[var(--rl-accent-soft)]" : "hover:bg-[var(--rl-surface-soft)]"
-                        } ${clr}`}
-                      >
-                        <Icon className="h-3.5 w-3.5" />
-                      </button>
-                    ))}
-                    {annotations[sessionDetail.slides[lightboxIndex].slide_id] && (
-                      <button
-                        type="button"
-                        title="清空本页批注"
-                        onClick={() => {
-                          const c = annotCanvasRef.current;
-                          c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
-                          void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id, true);
-                        }}
-                        className="border-l border-[var(--rl-line)] px-2 py-1 text-red-500 hover:bg-red-500/10"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => onSelectSlide(lightboxIndex + 1)}
-                    className="border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
-                  >
-                    定位视频
-                  </button>
-                  <TechTooltip compact label="关闭大图预览" shortcut="ESC">
-                    <button
-                      type="button"
-                      onClick={() => setLightboxIndex(null)}
-                      className="flex h-7 w-7 items-center justify-center border border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
-                    >
-                      <X className="h-4 w-4" />
-                    </button>
-                  </TechTooltip>
-                </div>
-              </div>
-
-              <div
-                onWheel={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (e.ctrlKey || zoom > 1) {
-                    const delta = e.deltaY < 0 ? 0.25 : -0.25;
-                    setZoom((z) => {
-                      const next = Math.min(4, Math.max(1, Number((z + delta).toFixed(2))));
-                      if (next === 1) setPan({ x: 0, y: 0 });
-                      return next;
-                    });
-                    return;
-                  }
-                  const now = Date.now();
-                  if (now < wheelLockUntilRef.current) return;
-                  if (Math.abs(e.deltaY) < 4 && Math.abs(e.deltaX) < 4) return;
-                  wheelLockUntilRef.current = now + 140;
-                  const dir = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-                  setLightboxIndex((i) => {
-                    if (i === null) return null;
-                    if (dir > 0) return Math.min(sessionDetail.slides.length - 1, i + 1);
-                    return Math.max(0, i - 1);
-                  });
-                }}
-                onMouseDown={(e) => {
-                  if (annotTool !== "pan" || zoom <= 1) return;
-                  draggingPanRef.current = {
-                    startX: e.clientX,
-                    startY: e.clientY,
-                    origX: pan.x,
-                    origY: pan.y,
-                  };
-                }}
-                onMouseMove={(e) => {
-                  if (!draggingPanRef.current) return;
-                  const dx = e.clientX - draggingPanRef.current.startX;
-                  const dy = e.clientY - draggingPanRef.current.startY;
-                  setPan({ x: draggingPanRef.current.origX + dx, y: draggingPanRef.current.origY + dy });
-                }}
-                onMouseUp={() => {
-                  draggingPanRef.current = null;
-                }}
-                onMouseLeave={() => {
-                  draggingPanRef.current = null;
-                }}
-                className={`relative flex min-h-0 flex-1 select-none items-center justify-center overflow-hidden bg-[var(--rl-field)] p-2 ${
-                  annotTool === "pan" && zoom > 1 ? "cursor-grab active:cursor-grabbing" : ""
-                }`}
-              >
-                <div
-                  style={{ transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`, transformOrigin: "center center" }}
-                  className="relative inline-block transition-transform duration-75"
-                >
-                  <img
-                    ref={lightboxImgRef}
-                    draggable={false}
-                    src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
-                      `${sessionDetail.session_dir}\\slides\\${sessionDetail.slides[lightboxIndex].image}`
-                    )}&v=${slideImgVer}`}
-                    alt={sessionDetail.slides[lightboxIndex].slide_id}
-                    className="max-h-[75vh] w-auto object-contain"
-                  />
-                  <canvas
-                    ref={annotCanvasRef}
-                    width={1280}
-                    height={720}
-                    onMouseDown={(e) => {
-                      if (annotTool === "pan") return;
-                      e.stopPropagation();
-                      const canvas = annotCanvasRef.current;
-                      if (!canvas) return;
-                      const rect = canvas.getBoundingClientRect();
-                      const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
-                      const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
-                      const ctx = canvas.getContext("2d");
-                      if (!ctx) return;
-                      drawingRef.current = true;
-                      ctx.beginPath();
-                      ctx.moveTo(x, y);
-                      ctx.lineCap = "round";
-                      ctx.lineJoin = "round";
-                      if (annotTool === "eraser") {
-                        ctx.globalCompositeOperation = "destination-out";
-                        ctx.lineWidth = 28;
-                      } else if (annotTool === "highlight") {
-                        ctx.globalCompositeOperation = "source-over";
-                        ctx.strokeStyle = "rgba(250, 204, 21, 0.42)";
-                        ctx.lineWidth = 22;
-                      } else {
-                        ctx.globalCompositeOperation = "source-over";
-                        ctx.strokeStyle = annotTool === "blue" ? "#0ea5e9" : "#ef4444";
-                        ctx.lineWidth = 4;
-                      }
-                    }}
-                    onMouseMove={(e) => {
-                      if (!drawingRef.current || annotTool === "pan") return;
-                      const canvas = annotCanvasRef.current;
-                      if (!canvas) return;
-                      const rect = canvas.getBoundingClientRect();
-                      const x = ((e.clientX - rect.left) / rect.width) * canvas.width;
-                      const y = ((e.clientY - rect.top) / rect.height) * canvas.height;
-                      const ctx = canvas.getContext("2d");
-                      if (!ctx) return;
-                      ctx.lineTo(x, y);
-                      ctx.stroke();
-                    }}
-                    onMouseUp={() => {
-                      if (!drawingRef.current) return;
-                      drawingRef.current = false;
-                      void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
-                    }}
-                    onMouseLeave={() => {
-                      if (!drawingRef.current) return;
-                      drawingRef.current = false;
-                      void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
-                    }}
-                    className={`absolute inset-0 h-full w-full ${
-                      annotTool === "pan" ? "pointer-events-none" : "cursor-crosshair"
-                    }`}
-                  />
-                </div>
-                {lightboxIndex > 0 && zoom === 1 && annotTool === "pan" && (
-                  <button
-                    type="button"
-                    aria-label="上一页"
-                    onClick={() => setLightboxIndex((i) => (i === null ? null : Math.max(0, i - 1)))}
-                    className="group/nav absolute inset-y-2 left-2 flex w-1/3 items-center justify-start pl-3 text-transparent transition-colors hover:text-[var(--rl-ink)] focus:outline-none"
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center border border-transparent bg-transparent transition-all group-hover/nav:border-[var(--rl-line-strong)] group-hover/nav:bg-[var(--rl-surface)]/85 group-hover/nav:backdrop-blur-sm">
-                      <ChevronLeft className="h-5 w-5" />
-                    </span>
-                  </button>
-                )}
-                {lightboxIndex < sessionDetail.slides.length - 1 && zoom === 1 && annotTool === "pan" && (
-                  <button
-                    type="button"
-                    aria-label="下一页"
-                    onClick={() =>
-                      setLightboxIndex((i) =>
-                        i === null ? null : Math.min(sessionDetail.slides.length - 1, i + 1)
-                      )
-                    }
-                    className="group/nav absolute inset-y-2 right-2 flex w-1/3 items-center justify-end pr-3 text-transparent transition-colors hover:text-[var(--rl-ink)] focus:outline-none"
-                  >
-                    <span className="flex h-9 w-9 items-center justify-center border border-transparent bg-transparent transition-all group-hover/nav:border-[var(--rl-line-strong)] group-hover/nav:bg-[var(--rl-surface)]/85 group-hover/nav:backdrop-blur-sm">
-                      <ChevronRight className="h-5 w-5" />
-                    </span>
-                  </button>
-                )}
-              </div>
-                </motion.div>
-              </motion.div>
-            )}
-          </AnimatePresence>,
-          document.body
-        )}
+      <SlideLightboxModal
+        engineUrl={engineUrl}
+        sessionDetail={sessionDetail}
+        lightboxIndex={lightboxIndex}
+        setLightboxIndex={setLightboxIndex}
+        slideImgVer={slideImgVer}
+        annotations={annotations}
+        onUpdateAnnotation={(slideId, dataUrl) => {
+          setAnnotations((prev) => {
+            const next = { ...prev };
+            if (dataUrl) next[slideId] = dataUrl;
+            else delete next[slideId];
+            return next;
+          });
+        }}
+        onSelectSlide={onSelectSlide}
+      />
     </RhinePanelFrame>
   );
 };

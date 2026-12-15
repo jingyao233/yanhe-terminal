@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Lock, Maximize2, Minimize2, Plus, Save, Undo2 } from "lucide-react";
-import { RhinePanelFrame } from "../RhineDecorations";
+import { RhinePanelFrame, RhineSelect } from "../RhineDecorations";
 import { RichNotePreview } from "../RichNotePreview";
 import { TechTooltip } from "../TechTooltip";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
@@ -310,7 +310,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     <RhinePanelFrame className={`flex flex-col p-4 ${expanded ? "h-[80vh]" : "h-[66vh]"}`}>
       {renderHeader(
         <div className="flex flex-wrap items-center gap-1.5">
-          <TechTooltip termKey="rich_preview">
+          <TechTooltip compact label="切换源码 / 双栏 / 富文本预览">
             <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)] p-0.5">
               {(["edit", "split", "preview"] as const).map((m) => (
                 <button
@@ -352,20 +352,19 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
                       <div className="mb-1 px-1 font-mono-tech text-[11px] text-[var(--rl-muted)]">
                         插入位置（可选小节 / 光标）：
                       </div>
-                      <select
+                      <RhineSelect
                         value={insertTarget}
-                        onChange={(e) => setInsertTarget(e.target.value)}
-                        className="w-full border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-                      >
-                        {noteMode !== "preview" && <option value="cursor">当前光标位置</option>}
-                        <option value="end">笔记末尾追加</option>
-                        <option value="start">笔记开头插入</option>
-                        {headings.map((h) => (
-                          <option key={h.lineIdx} value={`heading:${h.lineIdx}`}>
-                            小节后：{h.label}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setInsertTarget}
+                        options={[
+                          ...(noteMode !== "preview" ? [{ value: "cursor", label: "当前光标位置" }] : []),
+                          { value: "end", label: "笔记末尾追加" },
+                          { value: "start", label: "笔记开头插入" },
+                          ...headings.map((h) => ({
+                            value: `heading:${h.lineIdx}`,
+                            label: `小节后：${h.label}`,
+                          })),
+                        ]}
+                      />
                     </div>
                     <button
                       type="button"
@@ -410,7 +409,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
                       + 数据图表 (ECharts)
                     </button>
                     <div className="my-1 border-t border-[var(--rl-line)]" />
-                    <TechTooltip termKey="sketch_pad">
+                    <TechTooltip compact label="打开手绘草稿白板">
                       <button
                         type="button"
                         onClick={() => {
@@ -428,14 +427,15 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
               </div>
           )}
           {undoStack.length > 0 && (
-            <button
-              type="button"
-              onClick={handleUndo}
-              title="撤回上一步插入或删除"
-              className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-0.5 text-[11px] text-[var(--rl-accent)] transition-colors hover:border-[var(--rl-accent)]"
-            >
-              <Undo2 className="h-3 w-3" /> 撤回
-            </button>
+            <TechTooltip compact label="撤回上一步插入或删除">
+              <button
+                type="button"
+                onClick={handleUndo}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-0.5 text-[11px] text-[var(--rl-accent)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                <Undo2 className="h-3 w-3" /> 撤回
+              </button>
+            </TechTooltip>
           )}
           <TechTooltip termKey="note_protect_lock">
             <button

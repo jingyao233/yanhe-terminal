@@ -154,14 +154,18 @@ export const AskAiPanel: React.FC<AskAiPanelProps> = ({
                   {turn.citations && turn.citations.length > 0 && (
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       {turn.citations.map((c, idx) => (
-                        <button
+                        <TechTooltip
                           key={idx}
-                          onClick={() => seekTo(Number(c.time_sec))}
-                          className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
-                          title={hasVideo ? "跳转视频、PPT 与逐字稿" : "联动定位 PPT 与逐字稿"}
+                          compact
+                          label={hasVideo ? "跳转视频、PPT 与逐字稿" : "联动定位 PPT 与逐字稿"}
                         >
-                          跳转 {c.label || `${Math.round(c.time_sec)}s`}
-                        </button>
+                          <button
+                            onClick={() => seekTo(Number(c.time_sec))}
+                            className="border border-[var(--rl-accent)]/50 bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+                          >
+                            跳转 {c.label || `${Math.round(c.time_sec)}s`}
+                          </button>
+                        </TechTooltip>
                       ))}
                     </div>
                   )}
@@ -189,14 +193,15 @@ export const AskAiPanel: React.FC<AskAiPanelProps> = ({
             </span>
           </div>
           {onClearAiTarget && (
-            <button
-              type="button"
-              onClick={onClearAiTarget}
-              className="shrink-0 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
-              title="取消关联"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
+            <TechTooltip compact label="取消关联">
+              <button
+                type="button"
+                onClick={onClearAiTarget}
+                className="shrink-0 text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </TechTooltip>
           )}
         </div>
       )}

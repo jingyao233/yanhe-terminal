@@ -2,12 +2,32 @@
 
 from __future__ import annotations
 
+import base64
+from io import BytesIO
 from pathlib import Path
 from typing import Literal
 
 from PIL import Image, ImageOps, ImageStat
 
+from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import build_export_stem
+
+
+def _overlay_slide_annotation(base_img: Image.Image, data_url: str) -> Image.Image:
+    """将 base64 PNG 批注图层等比叠合到幻灯片上（单条容错）。"""
+    if not data_url or "," not in data_url:
+        return base_img
+    try:
+        _, b64_part = data_url.split(",", 1)
+        raw_bytes = base64.b64decode(b64_part)
+        with Image.open(BytesIO(raw_bytes)) as ann_raw:
+            ann = ann_raw.convert("RGBA")
+            if ann.size != base_img.size:
+                ann = ann.resize(base_img.size, Image.Resampling.LANCZOS)
+            composited = Image.alpha_composite(base_img.convert("RGBA"), ann)
+            return composited.convert("RGB")
+    except Exception:
+        return base_img
 
 
 def generate_handout_pdf(
@@ -23,6 +43,11 @@ def generate_handout_pdf(
     )
     if not slide_files:
         raise FileNotFoundError("当前课次暂无可用于排版导出的幻灯片图片")
+
+    ann_file = slides_dir / "annotations.json"
+    annotations = load_json_or(ann_file, {}) if ann_file.exists() else {}
+    if not isinstance(annotations, dict):
+        annotations = {}
 
     cols, rows = (1, 1) if grid == "1x1" else (2, 2) if grid == "2x2" else (2, 3)
     per_page = cols * rows
@@ -46,6 +71,9 @@ def generate_handout_pdf(
                     mean_luma = ImageStat.Stat(gray).mean[0]
                     if mean_luma < 135:
                         im = ImageOps.invert(im)
+                ann_url = annotations.get(img_path.stem)
+                if isinstance(ann_url, str) and ann_url:
+                    im = _overlay_slide_annotation(im, ann_url)
                 im.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
                 r_idx = idx // cols
                 c_idx = idx % cols

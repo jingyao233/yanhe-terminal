@@ -84,7 +84,7 @@ def generate_structured_notes(
 ) -> None:
     """Assemble WeChat-IME-style bulleted Markdown notes locally with [MM:SS] & [PPT_X] anchors."""
     slides_data = (
-        json.loads(slides_index_path.read_text(encoding="utf-8"))
+        load_json_or(slides_index_path, {"slides": []})
         if slides_index_path.exists()
         else {"slides": []}
     )

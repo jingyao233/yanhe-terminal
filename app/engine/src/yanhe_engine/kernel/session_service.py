@@ -261,7 +261,7 @@ def reproof_session_transcript(session_dir: str) -> dict[str, Any]:
         except Exception:
             pass
     hotwords_file = target / "transcript" / "hotwords.txt"
-    hotwords = hotwords_file.read_text(encoding="utf-8").splitlines() if hotwords_file.exists() else []
+    hotwords = read_text_flexible(hotwords_file).splitlines() if hotwords_file.exists() else []
 
     models_dir = find_models_dir(target)
     glossary_custom = models_dir / "glossary.json" if models_dir else None
@@ -397,12 +397,10 @@ def _extract_ddl_for_dir(target: Path, hub: Any) -> list[ScheduleItem]:
     session_label = target.name
     meta_file = target / "meta.json"
     if meta_file.exists():
-        try:
-            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        meta = load_json_or(meta_file, {})
+        if isinstance(meta, dict):
             course_name = str(meta.get("course_name") or course_name)
             session_label = str(meta.get("time_slot") or session_label)
-        except Exception:
-            pass
 
     evidence = collect_ddl_evidence_blocks(target)
     if not evidence:

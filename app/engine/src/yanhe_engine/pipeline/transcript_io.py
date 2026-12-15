@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 from typing import Any
+
+from yanhe_engine.kernel.jsonio import load_json, read_text_flexible
 
 _SRT_TIME_RE = re.compile(
     r"(\d{2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.](\d{3})"
@@ -22,10 +23,8 @@ def load_local_transcript(file_path: Path) -> list[dict[str, Any]]:
         raise FileNotFoundError(f"逐字稿文件不存在: {file_path}")
 
     suffix = file_path.suffix.lower()
-    raw_text = file_path.read_text(encoding="utf-8", errors="replace")
-
     if suffix == ".json":
-        data = json.loads(raw_text)
+        data = load_json(file_path)
         items = data if isinstance(data, list) else data.get("segments", [])
         out: list[dict[str, Any]] = []
         for idx, item in enumerate(items):
@@ -38,6 +37,8 @@ def load_local_transcript(file_path: Path) -> list[dict[str, Any]]:
                     }
                 )
         return [s for s in out if s["text"]]
+
+    raw_text = read_text_flexible(file_path)
 
     if suffix == ".srt":
         blocks = re.split(r"\r?\n\s*\r?\n", raw_text.strip())

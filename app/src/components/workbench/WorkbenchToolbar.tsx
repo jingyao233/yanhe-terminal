@@ -1,10 +1,13 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, Download, ExternalLink, FileText, GitBranch, Link2, RotateCcw, Tag } from "lucide-react";
-import { MindmapModal } from "../MindmapModal";
 import { TechTooltip } from "../TechTooltip";
 import type { SessionDetail } from "../WorkbenchView";
+
+const MindmapModal = lazy(() =>
+  import("../MindmapModal").then((m) => ({ default: m.MindmapModal }))
+);
 
 export type ModuleId = "slides" | "editor" | "transcript" | "ai" | "video" | "toolbox";
 
@@ -151,24 +154,25 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
           {/* Split Course (Front) & Session (Back) Switcher */}
           <div className="flex items-center">
             <div ref={coursePickerRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setCoursePickerOpen((v) => !v);
-                  setSwitcherOpen(false);
-                }}
-                title="点击切换课程"
-                className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-left transition-colors hover:border-[var(--rl-accent)]"
-              >
-                <span className="max-w-[130px] truncate font-mono-tech text-[10.5px] font-semibold text-[var(--rl-accent)]">
-                  {activeCourse?.course_name || "未选课程"}
-                </span>
-                <ChevronDown
-                  className={`h-3 w-3 text-[var(--rl-muted)] transition-transform duration-200 ${
-                    coursePickerOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
-                  }`}
-                />
-              </button>
+              <TechTooltip compact label="点击切换课程">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoursePickerOpen((v) => !v);
+                    setSwitcherOpen(false);
+                  }}
+                  className="flex h-8 items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-left transition-colors hover:border-[var(--rl-accent)]"
+                >
+                  <span className="max-w-[130px] truncate font-mono-tech text-[10.5px] font-semibold text-[var(--rl-accent)]">
+                    {activeCourse?.course_name || "未选课程"}
+                  </span>
+                  <ChevronDown
+                    className={`h-3 w-3 text-[var(--rl-muted)] transition-transform duration-200 ${
+                      coursePickerOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
+                    }`}
+                  />
+                </button>
+              </TechTooltip>
 
               <AnimatePresence>
                 {coursePickerOpen && courses.length > 0 && (
@@ -221,15 +225,15 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
             </div>
 
             <div ref={switcherRef} className="relative -ml-px">
-              <button
-                type="button"
-                onClick={() => {
-                  setSwitcherOpen((v) => !v);
-                  setCoursePickerOpen(false);
-                }}
-                title="点击切换本课程节次"
-                className="flex h-8 items-center gap-2 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-left transition-colors hover:z-10 hover:border-[var(--rl-accent)]"
-              >
+              <TechTooltip compact label="点击切换本课程节次">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSwitcherOpen((v) => !v);
+                    setCoursePickerOpen(false);
+                  }}
+                  className="flex h-8 items-center gap-2 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-left transition-colors hover:z-10 hover:border-[var(--rl-accent)]"
+                >
                 <span className="max-w-[200px] truncate text-xs font-semibold text-[var(--rl-ink)]">
                   {activeSessObj?.meta?.primary_title || activeSessObj?.label || "暂无课次"}
                 </span>
@@ -244,7 +248,8 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                     switcherOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
                   }`}
                 />
-              </button>
+                </button>
+              </TechTooltip>
 
               <AnimatePresence>
                 {switcherOpen && courseSessions.length > 0 && (
@@ -571,36 +576,45 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                 </div>,
                 document.body
               )}
-            <button
-              type="button"
-              onClick={() => setMindmapOpen(true)}
-              className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-            >
-              <GitBranch className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
-              <span>思维导图</span>
-            </button>
-            <button
-              onClick={() =>
-                window.yanheDesktop?.openPath(sessionDetail.slides_pdf_path ?? sessionDetail.slides_dir)
-              }
-              className="bg-[var(--rl-signal)] px-3.5 py-1.5 font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
-            >
-              打开课件 (PDF)
-            </button>
+            <TechTooltip termKey="wb_mindmap">
+              <button
+                type="button"
+                onClick={() => setMindmapOpen(true)}
+                className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              >
+                <GitBranch className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                <span>思维导图</span>
+              </button>
+            </TechTooltip>
+            <TechTooltip compact label="打开本地幻灯片 PDF 文档">
+              <button
+                onClick={() =>
+                  window.yanheDesktop?.openPath(sessionDetail.slides_pdf_path ?? sessionDetail.slides_dir)
+                }
+                className="bg-[var(--rl-signal)] px-3.5 py-1.5 font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+              >
+                打开课件 (PDF)
+              </button>
+            </TechTooltip>
 
             {onResumeSession && sessionDetail && (
               <div ref={rerunRef} className="relative">
-                <TechTooltip compact label="流程重算">
+                <TechTooltip termKey="wb_rerun_modes">
                   <button
                     type="button"
                     onClick={() => setRerunOpen((v) => !v)}
-                    className={`flex h-8 w-8 items-center justify-center border transition-colors ${
+                    className={`flex items-center gap-1.5 border px-2.5 py-1.5 font-medium transition-colors ${
                       activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
                         ? "border-amber-500/70 bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-black"
-                        : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                        : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
                     }`}
                   >
-                    <RotateCcw className="h-3.5 w-3.5" />
+                    <RotateCcw className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
+                    <span>
+                      {activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
+                        ? "强制解析"
+                        : "重新识别"}
+                    </span>
                   </button>
                 </TechTooltip>
                 <AnimatePresence>
@@ -738,7 +752,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
               </AnimatePresence>
             </div>
 
-            <TechTooltip termKey="detached_window">
+            <TechTooltip compact label="在新窗口独立打开当前课次">
               <button
                 onClick={() => (window.yanheDesktop as any)?.openDetachedWindow?.()}
                 className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
@@ -747,18 +761,22 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                 <span>独立窗口</span>
               </button>
             </TechTooltip>
-            <MindmapModal
-              open={mindmapOpen}
-              onClose={() => setMindmapOpen(false)}
-              engineUrl={engineUrl}
-              sessionDir={activeSessionDir}
-              courseDir={activeCourse?.path ?? null}
-              courseName={activeCourse?.course_name ?? "课程知识导图"}
-              notesMarkdown={notesDraft ?? sessionDetail.notes_markdown}
-              onSeekTime={onJumpToTime}
-              onSeekSlide={onJumpToSlide}
-              onOpenSession={setActiveSessionDir}
-            />
+            {mindmapOpen && (
+              <Suspense fallback={null}>
+                <MindmapModal
+                  open={mindmapOpen}
+                  onClose={() => setMindmapOpen(false)}
+                  engineUrl={engineUrl}
+                  sessionDir={activeSessionDir}
+                  courseDir={activeCourse?.path ?? null}
+                  courseName={activeCourse?.course_name ?? "课程知识导图"}
+                  notesMarkdown={notesDraft ?? sessionDetail.notes_markdown}
+                  onSeekTime={onJumpToTime}
+                  onSeekSlide={onJumpToSlide}
+                  onOpenSession={setActiveSessionDir}
+                />
+              </Suspense>
+            )}
           </div>
         )}
       </div>

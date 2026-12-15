@@ -625,7 +625,7 @@ body {
     background-position: 0 0;
   }
   100% {
-    background-position: 24px 0;
+    background-position: 20px 0;
   }
 }
 
@@ -761,7 +761,7 @@ body {
 /* Precision instrument animations */
 @keyframes rhine-ecg-flow {
   from {
-    stroke-dashoffset: 120;
+    stroke-dashoffset: 132;
   }
   to {
     stroke-dashoffset: 0;

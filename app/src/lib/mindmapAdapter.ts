@@ -2,10 +2,12 @@ import type { MindElixirData, NodeObj } from "mind-elixir";
 
 export interface RawMindmapNode {
   name?: string;
+  badge?: string;
   time_sec?: number;
   slide_num?: number;
   session_dir?: string;
   children?: RawMindmapNode[];
+  arrows?: Array<{ from_name: string; to_name: string; label?: string }>;
 }
 
 export interface MindmapNodeMeta {
@@ -33,11 +35,17 @@ function formatTimeTag(sec: number): string {
 export function convertTreeToMindElixir(raw: RawMindmapNode | null | undefined): ConvertedMindmap {
   const metaById: Record<string, MindmapNodeMeta> = {};
 
+  const idByName: Record<string, string> = {};
+
   const walk = (node: RawMindmapNode, path: string, depth: number): NodeObj => {
     const id = `me_${path}`;
     const name = String(node?.name || "未命名节点").trim() || "未命名节点";
+    if (!idByName[name]) idByName[name] = id;
     const rawChildren = Array.isArray(node?.children) ? node.children : [];
     const tags: string[] = [];
+    if (typeof node?.badge === "string" && node.badge.trim()) {
+      tags.push(node.badge.trim());
+    }
     if (typeof node?.time_sec === "number" && Number.isFinite(node.time_sec)) {
       tags.push(formatTimeTag(node.time_sec));
     }
@@ -65,8 +73,24 @@ export function convertTreeToMindElixir(raw: RawMindmapNode | null | undefined):
   };
 
   const rootObj = walk(raw || { name: "课程知识导图", children: [] }, "0", 0);
+  const arrows = (Array.isArray(raw?.arrows) ? raw.arrows : [])
+    .map((arr, idx) => {
+      const fromId = idByName[String(arr?.from_name || "").trim()];
+      const toId = idByName[String(arr?.to_name || "").trim()];
+      if (!fromId || !toId || fromId === toId) return null;
+      return {
+        id: `arr_${idx}`,
+        from: fromId,
+        to: toId,
+        label: String(arr?.label || "").trim() || "关联",
+        delta1: { x: 0, y: -24 },
+        delta2: { x: 0, y: 24 },
+      };
+    })
+    .filter((a): a is NonNullable<typeof a> => a !== null);
+
   return {
-    data: { nodeData: rootObj },
+    data: { nodeData: rootObj, ...(arrows.length > 0 ? { arrows } : {}) },
     metaById,
     rootId: rootObj.id,
   };

@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import type { Theme } from "mind-elixir";
 import "mind-elixir/style.css";
+import { TechTooltip } from "./TechTooltip";
 import {
   convertTreeToMindElixir,
   treeToMarkdownOutline,
@@ -416,45 +417,48 @@ export const MindmapModal: React.FC<MindmapModalProps> = ({
               ))}
             </div>
 
-            <button
-              type="button"
-              onClick={handleCenterFit}
-              title="自适应居中"
-              className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-            >
-              <Crosshair className="h-3.5 w-3.5" />
-              居中
-            </button>
-            <button
-              type="button"
-              onClick={() => handleExpandAll(true)}
-              title="展开全部节点"
-              className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-            >
-              <Maximize2 className="h-3 w-3" />
-              展开
-            </button>
-            <button
-              type="button"
-              onClick={() => handleExpandAll(false)}
-              title="折叠二级以下节点"
-              className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
-            >
-              <Minimize2 className="h-3 w-3" />
-              收起
-            </button>
+            <TechTooltip compact label="自适应居中">
+              <button
+                type="button"
+                onClick={handleCenterFit}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                居中
+              </button>
+            </TechTooltip>
+            <TechTooltip compact label="展开全部节点">
+              <button
+                type="button"
+                onClick={() => handleExpandAll(true)}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+              >
+                <Maximize2 className="h-3 w-3" />
+                展开
+              </button>
+            </TechTooltip>
+            <TechTooltip compact label="折叠二级以下节点">
+              <button
+                type="button"
+                onClick={() => handleExpandAll(false)}
+                className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-medium text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
+              >
+                <Minimize2 className="h-3 w-3" />
+                收起
+              </button>
+            </TechTooltip>
 
-            {scope === "course" && (
+            <TechTooltip compact label="重新调用 AI 提炼并刷新导图">
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void loadMindmap("course", true)}
+                onClick={() => void loadMindmap(scope, true)}
                 className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-1 font-semibold text-[var(--rl-ink)] hover:border-[var(--rl-accent)] disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
                 重新归纳
               </button>
-            )}
+            </TechTooltip>
             <button
               type="button"
               onClick={handleExportMarkdown}

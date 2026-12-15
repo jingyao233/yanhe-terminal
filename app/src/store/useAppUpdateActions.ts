@@ -1,0 +1,167 @@
+import type React from "react";
+import { ENGINE_URL, toFriendlyError, type AppUpdateState } from "./storeHelpers";
+
+export function createAppUpdateActions(params: {
+  config: any;
+  appUpdate: AppUpdateState;
+  setAppUpdate: React.Dispatch<React.SetStateAction<AppUpdateState>>;
+}) {
+  const { config, appUpdate, setAppUpdate } = params;
+
+  const handleCheckAppUpdate = async (
+    repoOverride?: string,
+    branchOverride?: string,
+    mirrorOverride?: string,
+    silent = false
+  ) => {
+    const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
+    const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
+    const mirror = (
+      mirrorOverride ??
+      config?.update?.mirror_prefix ??
+      localStorage.getItem("yanhe_update_mirror") ??
+      ""
+    ).trim();
+
+    if (!silent) {
+      setAppUpdate((prev) => ({
+        ...prev,
+        status: "checking",
+        percent: 0,
+        message: mirror ? "正在通过加速镜像检查最新版本..." : "正在连接 GitHub 检查最新版本...",
+      }));
+    }
+
+    try {
+      if (appUpdate.mode === "packaged" && window.yanheDesktop?.checkPackagedUpdate) {
+        const res = await window.yanheDesktop.checkPackagedUpdate(
+          repo || undefined,
+          mirror || undefined
+        );
+        if (silent && !res.ok) return;
+        setAppUpdate((prev) => ({
+          ...prev,
+          localVersion: res.local_version || prev.localVersion,
+          remoteVersion: res.remote_version || prev.localVersion,
+          hasUpdate: Boolean(res.has_update),
+          updateKind: res.update_kind ?? "none",
+          status: res.ok ? (res.has_update ? "available" : "idle") : "error",
+          releaseNotes: res.release_notes || "",
+          downloadUrl: "",
+          message: res.message || "检查完成",
+        }));
+        return;
+      }
+
+      const qs = new URLSearchParams();
+      if (repo) qs.set("repo", repo);
+      if (branch) qs.set("branch", branch);
+      if (mirror) qs.set("mirror_prefix", mirror);
+      const res = await fetch(`${ENGINE_URL}/api/system/update/check?${qs.toString()}`);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.detail || `检查更新失败（状态码 ${res.status}）`);
+      }
+      if (silent && !data.ok) return;
+      setAppUpdate((prev) => ({
+        ...prev,
+        localVersion: data.local_version || prev.localVersion,
+        remoteVersion: data.remote_version || prev.localVersion,
+        hasUpdate: Boolean(data.has_update),
+        status: data.ok ? (data.has_update ? "available" : "idle") : "error",
+        releaseNotes: data.release_notes || "",
+        downloadUrl: data.download_url || "",
+        message: data.message || "检查完成",
+      }));
+    } catch (err) {
+      if (silent) return;
+      setAppUpdate((prev) => ({
+        ...prev,
+        status: "error",
+        message: toFriendlyError(err, "检查更新失败，请确认网络或仓库配置"),
+      }));
+    }
+  };
+
+  const handleApplyAppUpdate = async (
+    repoOverride?: string,
+    branchOverride?: string,
+    mirrorOverride?: string
+  ) => {
+    const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
+    const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
+    const mirror = (
+      mirrorOverride ??
+      config?.update?.mirror_prefix ??
+      localStorage.getItem("yanhe_update_mirror") ??
+      ""
+    ).trim();
+
+    setAppUpdate((prev) => ({
+      ...prev,
+      status: "updating",
+      percent: 5,
+      message:
+        prev.mode === "packaged"
+          ? prev.updateKind === "ui_bundle"
+            ? "正在启动轻量界面包下载..."
+            : "正在启动完整安装包下载..."
+          : "正在准备下载最新源码...",
+    }));
+
+    try {
+      if (appUpdate.mode === "packaged" && window.yanheDesktop?.downloadPackagedUpdate) {
+        const res = await window.yanheDesktop.downloadPackagedUpdate(mirror || undefined);
+        if (!res.ok) {
+          throw new Error(res.message || "下载更新包失败");
+        }
+        return;
+      }
+
+      const res = await fetch(`${ENGINE_URL}/api/system/update/apply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          download_url: appUpdate.downloadUrl,
+          repo,
+          branch,
+          mirror_prefix: mirror,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.detail || `更新失败（状态码 ${res.status}）`);
+      }
+      setAppUpdate((prev) => ({
+        ...prev,
+        status: "ready_restart",
+        percent: 100,
+        remoteVersion: data.new_version || prev.remoteVersion,
+        hasUpdate: false,
+        message: `源码已更新并重新编译完成（共更新 ${data.updated_files ?? 0} 个文件），点击「立即重启生效」即可使用新版。`,
+      }));
+    } catch (err) {
+      setAppUpdate((prev) => ({
+        ...prev,
+        status: "error",
+        message: toFriendlyError(err, "自动更新未完成，原软件未受影响，请稍后重试"),
+      }));
+    }
+  };
+
+  const handleRestartAfterUpdate = async () => {
+    if (appUpdate.mode === "packaged" && window.yanheDesktop?.installPackagedUpdate) {
+      await window.yanheDesktop.installPackagedUpdate();
+      return;
+    }
+    if (window.yanheDesktop?.relaunchApp) {
+      await window.yanheDesktop.relaunchApp();
+    }
+  };
+
+  return {
+    handleCheckAppUpdate,
+    handleApplyAppUpdate,
+    handleRestartAfterUpdate,
+  };
+}

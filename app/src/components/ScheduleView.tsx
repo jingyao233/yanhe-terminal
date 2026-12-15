@@ -335,7 +335,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               {syncingCas ? "CAS 登录中..." : "CAS 导入考试"}
             </button>
           </TechTooltip>
-          <TechTooltip termKey="schedule_ics">
+          <TechTooltip compact label="导出 .ics 日历文件（可导入手机或系统日历）">
             <a
               href={`${engineUrl}/api/schedule/export-ics`}
               download="yanhe_schedule.ics"

@@ -376,7 +376,7 @@ def transcribe_with_faster_whisper(
     hotwords_str = ", ".join(list(dict.fromkeys(hotwords_clean))[:30])
     cfg_rep = float(cfg.asr.repetition_penalty) if cfg else 1.0
     rep_pen = max(1.1, cfg_rep) if cfg_rep <= 1.0 else cfg_rep
-    temp_schedule = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    temp_schedule = (0.0, 0.2, 0.4)
     vad_params = {
         "threshold": 0.25,
         "min_speech_duration_ms": 100,
@@ -384,6 +384,23 @@ def transcribe_with_faster_whisper(
         "speech_pad_ms": 300,
         "max_speech_duration_s": 15.0,
     }
+
+    def _pick_cuda_batch_sizes() -> list[int]:
+        """Pick adaptive batch_size sequence by GPU VRAM (Scheme A) with OOM fallbacks."""
+        vram_gb = 0.0
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+        except Exception:
+            vram_gb = 0.0
+        if vram_gb >= 7.5:
+            return [16, 8, 4]
+        if vram_gb >= 5.5:
+            return [12, 8, 4]
+        return [8, 4]
+
     def _transcribe_pass(*, vad_filter: bool) -> list[dict[str, Any]]:
         """Run one complete transcription pass; VAD is optional so a missing asset cannot kill the run."""
         vad_kwargs: dict[str, Any] = {"vad_filter": vad_filter}
@@ -391,30 +408,39 @@ def transcribe_with_faster_whisper(
             vad_kwargs["vad_parameters"] = vad_params
         if hotwords_str:
             vad_kwargs["hotwords"] = hotwords_str
+        segments_iter = None
+        info = None
         if device == "cuda":
-            try:
-                batched = BatchedInferencePipeline(model=model)
-                segments_iter, info = batched.transcribe(
-                    str(wav_path),
-                    language="zh",
-                    batch_size=8,
-                    beam_size=5,
-                    temperature=temp_schedule,
-                    without_timestamps=False,
-                    condition_on_previous_text=False,
-                    no_speech_threshold=0.65,
-                    compression_ratio_threshold=2.4,
-                    log_prob_threshold=-1.2,
-                    repetition_penalty=rep_pen,
-                    no_repeat_ngram_size=3,
-                    initial_prompt=prompt,
-                    **vad_kwargs,
-                )
-            except Exception:
+            batched = BatchedInferencePipeline(model=model)
+            for bsz in _pick_cuda_batch_sizes():
+                try:
+                    segments_iter, info = batched.transcribe(
+                        str(wav_path),
+                        language="zh",
+                        batch_size=bsz,
+                        beam_size=2,
+                        temperature=temp_schedule,
+                        without_timestamps=False,
+                        condition_on_previous_text=False,
+                        no_speech_threshold=0.65,
+                        compression_ratio_threshold=2.4,
+                        log_prob_threshold=-1.2,
+                        repetition_penalty=rep_pen,
+                        no_repeat_ngram_size=3,
+                        initial_prompt=prompt,
+                        **vad_kwargs,
+                    )
+                    break
+                except Exception as exc:
+                    if "out of memory" in str(exc).lower():
+                        continue
+                    segments_iter = None
+                    break
+            if segments_iter is None:
                 segments_iter, info = model.transcribe(
                     str(wav_path),
                     language="zh",
-                    beam_size=5,
+                    beam_size=2,
                     condition_on_previous_text=False,
                     no_speech_threshold=0.65,
                     compression_ratio_threshold=2.4,
