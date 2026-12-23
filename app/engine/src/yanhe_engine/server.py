@@ -12,7 +12,9 @@ from yanhe_engine.kernel.jsonio import JsonReadError
 from yanhe_engine.kernel.progress import register_ws_client, unregister_ws_client
 from yanhe_engine.kernel.runtime import ctx
 from yanhe_engine.routers.courses import router as courses_router
+from yanhe_engine.routers.exam_prep import router as exam_prep_router
 from yanhe_engine.routers.pipeline import router as pipeline_router
+from yanhe_engine.routers.qbank import router as qbank_router
 from yanhe_engine.routers.schedule import router as schedule_router
 from yanhe_engine.routers.system import router as system_router
 
@@ -33,6 +35,8 @@ app.add_middleware(
 
 app.include_router(system_router)
 app.include_router(courses_router)
+app.include_router(exam_prep_router)
+app.include_router(qbank_router)
 app.include_router(pipeline_router)
 app.include_router(schedule_router)
 

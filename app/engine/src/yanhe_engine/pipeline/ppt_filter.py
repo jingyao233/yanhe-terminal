@@ -39,11 +39,61 @@ _EDITOR_RIBBON_TOKENS = {
     "自动保存", "共享", "评论", "录制",
 }
 
+_URL_DOMAIN_PATH_RE = re.compile(
+    r"(?:https?://\S+|\b[a-z0-9][a-z0-9-]{1,30}\.(?:com|cn|net|org|tv|io|cc|co|me|xyz|edu|gov)/\S*)",
+    re.IGNORECASE,
+)
+
+_URL_QUERY_PARAM_RE = re.compile(
+    r"(?:[?&]|/7)[a-z][a-z0-9_]{1,20}=[a-z0-9_.,%-]{1,}",
+    re.IGNORECASE,
+)
+
+_STRONG_VIDEO_WEB_PATTERNS = [
+    re.compile(r"(?:vd_source=|spm_id_from=|spm_i_?\s*from=|trackidweb_|player\.switch)", re.IGNORECASE),
+    re.compile(r"\bBV1[A-Za-z0-9]{8,}\b"),
+    re.compile(r"(?:watch\?v=[A-Za-z0-9_-]{6,}|/video/[A-Za-z0-9_-]{6,})", re.IGNORECASE),
+    re.compile(r"(?:首页.{0,6}番剧|创作中心.{0,8}投稿|未经作者授权.{0,6}(?:禁止)?转)", re.IGNORECASE),
+]
+
+_BROWSER_CHROME_PATTERNS = [
+    re.compile(r"(?:bilibi|bilibl|bilil|billbi|bilbl|biib)", re.IGNORECASE),
+    re.compile(r"\b(?:youtube|youtu\.be|youku|iqiyi|douyin|tiktok|acfun|xigua)\b", re.IGNORECASE),
+    re.compile(r"(?:网址收藏|书签栏|新建标签页|历史.{0,4}下载|下载客户端|发送弹幕|大会员|发消息)", re.IGNORECASE),
+    re.compile(r"(?:SpeedTest|DeepL|Publons|Kimi\s*AI)", re.IGNORECASE),
+]
+
+_TASKBAR_CLOCK_RE = re.compile(r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b")
+_TASKBAR_DATE_RE = re.compile(r"\b20\d{2}[/-]\d{1,2}[/-]\d{1,2}\b")
+
 _NO_SIGNAL_PATTERNS = [
     re.compile(r"\bno\s*signal\b", re.IGNORECASE),
     re.compile(r"(?:无信号|信号丢失|输入不支持|input\s*not\s*supported|check\s*signal\s*cable|hdmi\s*\d*\s*no\s*signal)", re.IGNORECASE),
     re.compile(r"(?:正在关机|正在重启|请勿关闭计算机|shutting\s*down)", re.IGNORECASE),
 ]
+
+_STANDBY_SCHEDULE_STRONG_PATTERNS = [
+    re.compile(r"上课时间表"),
+    re.compile(r"教学小助手"),
+    re.compile(r"第一小节\s*08\s*[:：]\s*00"),
+    re.compile(r"第二小节\s*08\s*[:：]\s*50"),
+]
+
+
+@dataclass
+class GridDiffStats:
+    """12x8 spatial grid ink/pixel diff summary for white-background slides."""
+
+    max_cell_diff: float
+    changed_cells: int
+    added_cells: int
+    occluded_cells: int
+    old_ink_ratio: float
+    new_ink_ratio: float
+    ink_delta_ratio: float
+    has_significant_change: bool
+    has_visual_addition: bool
+    has_occlusion: bool
 
 
 @dataclass
@@ -69,6 +119,7 @@ class CanonicalSlide:
     ocr_text: str
     normalized_tokens: set[str]
     segments: list[SlideSegment] = field(default_factory=list)
+    steps: list[dict[str, object]] = field(default_factory=list)
 
 
 _PPT_CHROME_NOISE_RE = re.compile(
@@ -150,6 +201,86 @@ def _has_windows_taskbar(bgr: np.ndarray) -> bool:
     return uniformity < 8.0 and brightness_gap > 25.0
 
 
+def compute_grid_diff(
+    old_bgr: np.ndarray | None,
+    new_bgr: np.ndarray | None,
+    *,
+    rows: int = 8,
+    cols: int = 12,
+    cell_diff_threshold: float = 5.0,
+    ink_luma_threshold: int = 215,
+    ink_cell_delta: float = 0.015,
+) -> GridDiffStats:
+    """Compare two slide frames on a spatial grid to catch localized lines/text on white slides."""
+    if old_bgr is None or new_bgr is None or old_bgr.size == 0 or new_bgr.size == 0:
+        return GridDiffStats(0.0, 0, 0, 0, 0.0, 0.0, 0.0, False, False, False)
+
+    target_w, target_h = 480, 272  # divisible by 12 and 8
+    g_old = cv2.resize(cv2.cvtColor(old_bgr, cv2.COLOR_BGR2GRAY), (target_w, target_h), interpolation=cv2.INTER_AREA)
+    g_new = cv2.resize(cv2.cvtColor(new_bgr, cv2.COLOR_BGR2GRAY), (target_w, target_h), interpolation=cv2.INTER_AREA)
+    # Light blur suppresses video macroblock compression noise on pure white backgrounds.
+    g_old = cv2.GaussianBlur(g_old, (3, 3), 0)
+    g_new = cv2.GaussianBlur(g_new, (3, 3), 0)
+
+    abs_diff = cv2.absdiff(g_old, g_new)
+    ink_old = g_old < ink_luma_threshold
+    ink_new = g_new < ink_luma_threshold
+    old_ink_ratio = float(np.mean(ink_old))
+    new_ink_ratio = float(np.mean(ink_new))
+    ink_delta_ratio = new_ink_ratio - old_ink_ratio
+
+    ch = target_h // rows
+    cw = target_w // cols
+    max_cell_diff = 0.0
+    changed_cells = 0
+    added_cells = 0
+    occluded_cells = 0
+
+    for r in range(rows):
+        y0, y1 = r * ch, (r + 1) * ch
+        for c in range(cols):
+            x0, x1 = c * cw, (c + 1) * cw
+            cdiff = float(np.mean(abs_diff[y0:y1, x0:x1]))
+            if cdiff > max_cell_diff:
+                max_cell_diff = cdiff
+            if cdiff >= cell_diff_threshold:
+                changed_cells += 1
+            old_c = float(np.mean(ink_old[y0:y1, x0:x1]))
+            new_c = float(np.mean(ink_new[y0:y1, x0:x1]))
+            if new_c - old_c >= ink_cell_delta:
+                added_cells += 1
+            elif old_c - new_c >= ink_cell_delta:
+                occluded_cells += 1
+
+    has_visual_addition = (added_cells >= 2 and ink_delta_ratio >= 0.002) or (
+        added_cells >= 1 and max_cell_diff >= 10.0 and ink_delta_ratio >= 0.001
+    )
+    has_occlusion = occluded_cells >= 2 and (occluded_cells * 1.0 / max(1, rows * cols)) >= 0.02
+    has_significant_change = (
+        changed_cells >= 1 and max_cell_diff >= cell_diff_threshold
+    ) or has_visual_addition or has_occlusion
+    return GridDiffStats(
+        max_cell_diff=round(max_cell_diff, 3),
+        changed_cells=changed_cells,
+        added_cells=added_cells,
+        occluded_cells=occluded_cells,
+        old_ink_ratio=round(old_ink_ratio, 5),
+        new_ink_ratio=round(new_ink_ratio, 5),
+        ink_delta_ratio=round(ink_delta_ratio, 5),
+        has_significant_change=has_significant_change,
+        has_visual_addition=has_visual_addition,
+        has_occlusion=has_occlusion,
+    )
+
+
+def _has_standby_schedule_chrome(ocr_text: str) -> bool:
+    """Detect classroom standby timetable screens (e.g. '上课时间表 / 教学小助手')."""
+    if not ocr_text:
+        return False
+    hits = sum(1 for p in _STANDBY_SCHEDULE_STRONG_PATTERNS if p.search(ocr_text))
+    return hits >= 2
+
+
 def compute_color_entropy(bgr: np.ndarray) -> float:
     """Measure visual complexity via grayscale Shannon entropy (slides < ~5.8, natural video >= ~6.4)."""
     if bgr is None or bgr.size == 0:
@@ -216,6 +347,25 @@ def has_taskbar_non_ppt_evidence(raw_taskbar: bool, ocr_text: str) -> bool:
     return False
 
 
+def _has_browser_or_web_chrome(ocr_text: str) -> bool:
+    """Detect browser windows, video sites, and web UIs without flagging normal citation URLs on PPT slides."""
+    if not ocr_text:
+        return False
+    if any(p.search(ocr_text) for p in _STRONG_VIDEO_WEB_PATTERNS):
+        return True
+    has_url = bool(_URL_DOMAIN_PATH_RE.search(ocr_text))
+    has_query = bool(_URL_QUERY_PARAM_RE.search(ocr_text))
+    chrome_hits = sum(1 for p in _BROWSER_CHROME_PATTERNS if p.search(ocr_text))
+    has_clock_date = bool(_TASKBAR_CLOCK_RE.search(ocr_text) and _TASKBAR_DATE_RE.search(ocr_text))
+    if has_url and (has_query or chrome_hits >= 1 or has_clock_date):
+        return True
+    if chrome_hits >= 2:
+        return True
+    if chrome_hits >= 1 and has_clock_date:
+        return True
+    return False
+
+
 def _has_editor_chrome(ocr_text: str) -> bool:
     """Detect PowerPoint / WPS editor window chrome (ribbon + notes/status bar)."""
     if not ocr_text:
@@ -264,6 +414,10 @@ def evaluate_frame_is_ppt(
         if pattern.search(ocr_text or ""):
             return FrameEvaluation(False, "no_signal_ocr", 0.08, phash_str, norm_text)
 
+    # 2.5 Classroom standby timetable screen (e.g. '上课时间表 / 教学小助手')
+    if _has_standby_schedule_chrome(ocr_text):
+        return FrameEvaluation(False, "standby_schedule_screen", 0.09, phash_str, norm_text)
+
     # 3. OCR pattern match for Windows Explorer / Desktop / File list / Browser chrome
     hits = 0
     for pattern in _EXPLORER_OR_DESKTOP_PATTERNS:
@@ -274,6 +428,10 @@ def evaluate_frame_is_ppt(
     # 3.5 Office / WPS editor window chrome (toolbar + notes/status bar)
     if _has_editor_chrome(ocr_text):
         return FrameEvaluation(False, "office_editor_chrome", 0.18, phash_str, norm_text)
+
+    # 3.6 Browser / web video player chrome (general URL + query/chrome/taskbar clock evidence)
+    if _has_browser_or_web_chrome(ocr_text):
+        return FrameEvaluation(False, "browser_or_web_chrome", 0.16, phash_str, norm_text)
 
     # 4. Windows taskbar heuristic combined with any desktop/app chrome hit or sparse OCR
     if taskbar_hit and (hits >= 1 or len(tokens) < 4):
@@ -406,58 +564,142 @@ class GlobalSlideDeduplicator:
         *,
         ocr_text: str,
         phash_str: str = "",
+        grid_diff: GridDiffStats | None = None,
     ) -> bool:
         """Replace one page with a later, more complete capture of the SAME on-screen page.
 
-        分步动画（表格、图注逐条出现）会让第一张截图只认到半页字。这里只在“新版明显更完整”
-        时才覆盖，避免光标抖动或偶然多认一个符号把好内容换掉。
+        同时支持“文字变多”和“工程图/红线/标注墨迹变多”两种判定：
+        纯作图步骤字数可能 0 增长，但网格墨迹明显增加且无大面积换页。
         """
         new_text = (ocr_text or "").strip()
         old_text = (slide.ocr_text or "").strip()
-        if not new_text:
+        text_improved = False
+        if new_text:
+            delta = len(new_text) - len(old_text)
+            if delta >= 4 and (
+                len(new_text) >= int(len(old_text) * _OCR_REFRESH_GROWTH) or delta >= _OCR_REFRESH_MIN_DELTA
+            ):
+                if not old_text:
+                    text_improved = True
+                else:
+                    similarity = jaccard_similarity(
+                        normalize_ocr_tokens(old_text), normalize_ocr_tokens(new_text)
+                    )
+                    text_improved = similarity >= _OCR_REFRESH_MIN_SIMILARITY
+
+        visual_improved = False
+        if grid_diff is not None and grid_diff.has_visual_addition:
+            # 确认仍是同一页（文字未大幅变成另一页，或双方文字都很少时靠墨迹增量判定）
+            old_toks = normalize_ocr_tokens(old_text)
+            new_toks = normalize_ocr_tokens(new_text)
+            if len(old_toks) < 4 or len(new_toks) < 4:
+                visual_improved = True
+            else:
+                containment = len(old_toks & new_toks) / float(max(1, len(old_toks)))
+                visual_improved = containment >= 0.65
+
+        if not (text_improved or visual_improved):
             return False
-        delta = len(new_text) - len(old_text)
-        if delta < 4:
-            return False
-        if len(new_text) < int(len(old_text) * _OCR_REFRESH_GROWTH) and delta < _OCR_REFRESH_MIN_DELTA:
-            return False
-        if old_text:
-            similarity = jaccard_similarity(
-                normalize_ocr_tokens(old_text), normalize_ocr_tokens(new_text)
-            )
-            if similarity < _OCR_REFRESH_MIN_SIMILARITY:
-                return False
-        slide.ocr_text = new_text
-        slide.normalized_tokens = normalize_ocr_tokens(new_text)
+
+        if new_text and (len(new_text) >= len(old_text) or text_improved):
+            slide.ocr_text = new_text
+            slide.normalized_tokens = normalize_ocr_tokens(new_text)
         if phash_str:
             slide.phash = phash_str
         return True
+
+    def archive_step_image(
+        self,
+        slide: CanonicalSlide,
+        *,
+        step_bytes: bytes | None = None,
+        start_sec: float | None = None,
+        end_sec: float | None = None,
+        label: str = "",
+        max_steps: int = 6,
+    ) -> str | None:
+        """Archive a previous distinct build step under slides/steps/ so final slide never hides earlier states."""
+        try:
+            raw = step_bytes
+            if raw is None:
+                if not slide.image_path.exists():
+                    return None
+                raw = slide.image_path.read_bytes()
+            if not raw:
+                return None
+            steps_dir = slide.image_path.parent / "steps"
+            steps_dir.mkdir(parents=True, exist_ok=True)
+            next_idx = len(slide.steps) + 1
+            step_name = f"{slide.slide_id}_s{next_idx:02d}.png"
+            step_path = steps_dir / step_name
+            step_path.write_bytes(raw)
+            s0 = float(start_sec) if start_sec is not None else (slide.segments[0].start_sec if slide.segments else 0.0)
+            e0 = float(end_sec) if end_sec is not None else (slide.segments[-1].end_sec if slide.segments else s0)
+            slide.steps.append(
+                {
+                    "image": f"steps/{step_name}",
+                    "start_sec": round(s0, 2),
+                    "end_sec": round(e0, 2),
+                    "label": label or f"步 {next_idx}",
+                }
+            )
+            # Keep the first step and the most recent steps within budget.
+            while len(slide.steps) > max_steps:
+                drop_item = slide.steps.pop(1)
+                drop_rel = str(drop_item.get("image") or "")
+                if drop_rel:
+                    drop_p = slide.image_path.parent / drop_rel
+                    if drop_p.exists():
+                        drop_p.unlink(missing_ok=True)
+            return f"steps/{step_name}"
+        except Exception:
+            return None
 
     def is_progressive_step_of(
         self,
         prev_slide: CanonicalSlide,
         phash_str: str,
         ocr_text: str,
+        *,
+        grid_diff: GridDiffStats | None = None,
     ) -> bool:
         """True when the current frame is a progressive-build continuation of the immediately preceding slide."""
         old_tokens = prev_slide.normalized_tokens
-        if len(old_tokens) < 4:
-            return False
         new_tokens = normalize_ocr_tokens(ocr_text)
-        if len(new_tokens) <= len(old_tokens):
-            return False
-        if (len(new_tokens) - len(old_tokens) < 2) and (len((ocr_text or "").strip()) < len((prev_slide.ocr_text or "").strip()) + 8):
-            return False
-        containment = len(old_tokens & new_tokens) / float(len(old_tokens))
-        if containment < 0.80:
-            return False
+        # Visual-only progressive build (e.g. engineering drawings adding arcs/lines/3D models without new OCR tokens)
+        if grid_diff is not None and grid_diff.has_visual_addition:
+            # 只有当旧内容几乎没消失/没被大面积替换时，才允许更宽松的 pHash（如 08 P013 新增两个大彩色立体图距离可达 26）。
+            mostly_additive = grid_diff.occluded_cells <= 2
+            max_dist = 28 if mostly_additive else 16
+            try:
+                dist = imagehash.hex_to_hash(phash_str) - imagehash.hex_to_hash(prev_slide.phash)
+                if dist > max_dist:
+                    return False
+            except Exception:
+                pass
+            if len(old_tokens) < 4 or len(new_tokens) < 4:
+                return True
+            containment = len(old_tokens & new_tokens) / float(max(1, len(old_tokens)))
+            if containment >= 0.72 and len(new_tokens) >= len(old_tokens) - 2:
+                return True
+
         try:
             dist = imagehash.hex_to_hash(phash_str) - imagehash.hex_to_hash(prev_slide.phash)
             if dist > 16:
                 return False
         except Exception:
             pass
-        return True
+
+        # Text-based progressive build (original rule)
+        if len(old_tokens) >= 4 and len(new_tokens) > len(old_tokens):
+            if (len(new_tokens) - len(old_tokens) >= 2) or (
+                len((ocr_text or "").strip()) >= len((prev_slide.ocr_text or "").strip()) + 8
+            ):
+                containment = len(old_tokens & new_tokens) / float(len(old_tokens))
+                if containment >= 0.80:
+                    return True
+
+        return False
 
     def upgrade_progressive_slide(
         self,
@@ -492,8 +734,20 @@ class GlobalSlideDeduplicator:
             prev_dur = sum(max(0.0, s.end_sec - s.start_sec) for s in prev.segments)
             cur_dur = sum(max(0.0, s.end_sec - s.start_sec) for s in cur.segments)
 
+            prev_bgr: np.ndarray | None = None
+            cur_bgr: np.ndarray | None = None
+            gdiff: GridDiffStats | None = None
+            try:
+                if prev.image_path.exists() and cur.image_path.exists() and prev.image_path != cur.image_path:
+                    prev_bgr = cv2.imdecode(np.fromfile(str(prev.image_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+                    cur_bgr = cv2.imdecode(np.fromfile(str(cur.image_path), dtype=np.uint8), cv2.IMREAD_COLOR)
+                    if prev_bgr is not None and cur_bgr is not None:
+                        gdiff = compute_grid_diff(prev_bgr, cur_bgr)
+            except Exception:
+                gdiff = None
+
             is_prog = (cur_start - prev_end <= 6.0) and self.is_progressive_step_of(
-                prev, cur.phash, cur.ocr_text
+                prev, cur.phash, cur.ocr_text, grid_diff=gdiff
             )
             is_short_anim_pair = False
             keep_prev_visual = False
@@ -513,14 +767,21 @@ class GlobalSlideDeduplicator:
 
             if is_prog or is_short_anim_pair:
                 if not keep_prev_visual:
-                    # 用完整版/长驻版截图覆盖，并更新文字与指纹
+                    # 方案 B：归档差异明显的旧分步图，再用完整版/长驻版截图覆盖主图。
+                    if gdiff is None or gdiff.has_significant_change or gdiff.has_occlusion:
+                        self.archive_step_image(
+                            prev,
+                            start_sec=prev.segments[0].start_sec if prev.segments else cur_start,
+                            end_sec=prev.segments[-1].end_sec if prev.segments else cur_end,
+                        )
                     try:
                         if cur.image_path.exists() and cur.image_path != prev.image_path:
                             prev.image_path.write_bytes(cur.image_path.read_bytes())
                     except Exception:
                         pass
-                    prev.ocr_text = cur.ocr_text
-                    prev.normalized_tokens = cur.normalized_tokens
+                    if cur.ocr_text and len(cur.ocr_text) >= len(prev.ocr_text):
+                        prev.ocr_text = cur.ocr_text
+                        prev.normalized_tokens = cur.normalized_tokens
                     prev.phash = cur.phash
                 prev.segments.extend(
                     SlideSegment(start_sec=seg.start_sec, end_sec=seg.end_sec) for seg in cur.segments
@@ -619,7 +880,7 @@ def extract_slide_terms(ocr_text: str, *, max_terms: int = 24) -> list[str]:
         return []
     scores: dict[str, float] = {}
     chunks = re.split(
-        r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=*·•]+|[的了和与为中是在对把将由从则若]+",
+        r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=*·•]+|[的了和与为是在把将由从若]+",
         cleaned,
     )
     for raw in chunks:
@@ -649,7 +910,7 @@ def filter_clean_hotwords(ocr_texts: Iterable[str], max_terms: int = 20) -> list
     scores: dict[str, float] = {}
     for text in ocr_texts:
         # Split on punctuation and common Chinese function particles to isolate noun phrases
-        chunks = re.split(r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=]+|[的了和与为中是在对把将由从则若]+", text)
+        chunks = re.split(r"[\s,，。；;：:、()（）\[\]【】<>《》/\\|+=]+|[的了和与为是在把将由从若]+", text)
         for raw in chunks:
             tok = raw.strip(".-_ ")
             if not tok:

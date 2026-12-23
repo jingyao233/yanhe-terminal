@@ -109,46 +109,83 @@ def build_github_url(raw_url: str, mirror_prefix: str = "") -> str:
 _SOURCE_MIRROR_CANDIDATES: tuple[str, ...] = (
     "https://ghfast.top/",
     "https://gh-proxy.com/",
+    "https://github.akams.cn/",
     "https://githubproxy.cc/",
     "",
-    "https://ghproxy.net/",
 )
+
+
+def _get_system_proxy_url() -> str | None:
+    """Read Windows/OS system proxy via urllib when HTTP(S)_PROXY env vars are unset."""
+    import urllib.request
+
+    for key in ("HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "HTTP_PROXY", "http_proxy"):
+        val = (os.environ.get(key) or "").strip()
+        if val:
+            return val
+    try:
+        proxies = urllib.request.getproxies()
+    except Exception:
+        return None
+    for key in ("https", "http", "all"):
+        val = (proxies.get(key) or "").strip()
+        if val:
+            return val
+    return None
 
 
 def _race_mirror_json(
     raw_url: str,
     preferred: str,
     headers: dict[str, str],
-    timeout_sec: float = 5.0,
+    timeout_sec: float = 5.5,
 ) -> tuple[str, dict[str, Any] | None]:
     """Probe mirror candidates concurrently and return `(winning_prefix, json_data)`."""
     import httpx
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     wanted = preferred.strip()
-    candidates = [wanted] if (wanted and wanted != "auto") else list(_SOURCE_MIRROR_CANDIDATES)
 
-    def _try_one(prefix: str) -> tuple[str, dict[str, Any]]:
-        url = build_github_url(raw_url, prefix)
-        with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers=headers) as c:
-            r = c.get(url)
-            r.raise_for_status()
-            data = r.json()
-            if not isinstance(data, dict):
-                raise ValueError("invalid json")
-            return prefix, data
+    def _try_pool(candidates: list[str]) -> tuple[str, dict[str, Any]] | None:
+        if not candidates:
+            return None
 
-    pool = ThreadPoolExecutor(max_workers=len(candidates))
-    try:
-        futs = [pool.submit(_try_one, p) for p in candidates]
-        for fut in as_completed(futs):
-            try:
-                return fut.result()
-            except Exception:
-                continue
-        return (wanted if wanted != "auto" else ""), None
-    finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        def _try_one(prefix: str) -> tuple[str, dict[str, Any]]:
+            url = build_github_url(raw_url, prefix)
+            proxy_url = _get_system_proxy_url()
+            with httpx.Client(timeout=timeout_sec, follow_redirects=True, headers=headers, proxy=proxy_url) as c:
+                r = c.get(url)
+                r.raise_for_status()
+                raw_text = getattr(r, "text", "")
+                if isinstance(raw_text, str) and raw_text.lstrip().startswith("<"):
+                    raise ValueError("html hijack response")
+                data = r.json()
+                if not isinstance(data, dict):
+                    raise ValueError("invalid json")
+                return prefix, data
+
+        pool = ThreadPoolExecutor(max_workers=len(candidates))
+        try:
+            futs = [pool.submit(_try_one, p) for p in candidates]
+            for fut in as_completed(futs):
+                try:
+                    return fut.result()
+                except Exception:
+                    continue
+            return None
+        finally:
+            pool.shutdown(wait=False, cancel_futures=True)
+
+    if wanted and wanted != "auto":
+        res = _try_pool([wanted])
+        if res is not None:
+            return res
+        fallback = [p for p in _SOURCE_MIRROR_CANDIDATES if p != wanted]
+        res = _try_pool(fallback)
+        return res if res is not None else (wanted, None)
+
+    res = _try_pool(list(_SOURCE_MIRROR_CANDIDATES))
+    return res if res is not None else ("", None)
 
 
 def is_protected_relpath(rel_posix: str) -> bool:
@@ -211,7 +248,8 @@ def check_source_update(
     try:
         # 1) Prefer GitHub Releases latest (quick 4s timeout so blocked api.github.com won't stall)
         try:
-            with httpx.Client(timeout=4.0, follow_redirects=True, headers=headers) as client:
+            proxy_url = _get_system_proxy_url()
+            with httpx.Client(timeout=4.0, follow_redirects=True, headers=headers, proxy=proxy_url) as client:
                 release_api = f"https://api.github.com/repos/{target_repo}/releases/latest"
                 resp = client.get(release_api)
                 if resp.status_code == 200:
@@ -403,7 +441,8 @@ async def run_source_update_pipeline(
     with tempfile.TemporaryDirectory(prefix="yanhe_update_") as tmp_dir:
         zip_path = Path(tmp_dir) / "update.zip"
         try:
-            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True) as client:
+            proxy_url = _get_system_proxy_url()
+            async with httpx.AsyncClient(timeout=90.0, follow_redirects=True, proxy=proxy_url) as client:
                 async with client.stream("GET", download_url, headers={"User-Agent": "YanheStudyStudio-Updater/1.0"}) as resp:
                     if resp.status_code != 200:
                         raise RuntimeError(f"下载更新包失败（状态码 {resp.status_code}），请检查网络或加速地址。")

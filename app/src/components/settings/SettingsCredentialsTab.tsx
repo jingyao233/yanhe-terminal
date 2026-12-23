@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { KeyRound, Sparkles, Wifi } from "lucide-react";
+import { Check, KeyRound, Sparkles, Wifi, X } from "lucide-react";
 import { RhinePanelFrame, RhineSelect } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 
@@ -193,9 +193,16 @@ export const SettingsCredentialsTab: React.FC<SettingsCredentialsTabProps> = ({
                 setTokenCopied(true);
                 setTimeout(() => setTokenCopied(false), 2000);
               }}
-              className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
+              className="inline-flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
             >
-              {tokenCopied ? "已复制控制台代码 ✓" : "复制手动代码"}
+              {tokenCopied ? (
+                <>
+                  <span>已复制控制台代码</span>
+                  <Check className="h-3 w-3 text-[var(--rl-ok)]" />
+                </>
+              ) : (
+                "复制手动代码"
+              )}
             </button>
           </div>
         </div>
@@ -215,7 +222,7 @@ export const SettingsCredentialsTab: React.FC<SettingsCredentialsTabProps> = ({
           </button>
         </div>
         {tokenError && (
-          <div className="border border-red-500/60 bg-red-500/10 px-3 py-1.5 text-xs text-red-500">
+          <div className="border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-3 py-1.5 text-xs text-[var(--rl-danger)]">
             {tokenError}
           </div>
         )}
@@ -329,13 +336,13 @@ export const SettingsCredentialsTab: React.FC<SettingsCredentialsTabProps> = ({
                     onClick={() =>
                       saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, [key]: !active } }))
                     }
-                    className={`border px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                    className={`inline-flex items-center gap-1 border px-3 py-2 text-left text-xs font-semibold transition-colors ${
                       active
                         ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
                         : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
                     }`}
                   >
-                    {active ? "✓ " : ""}
+                    {active && <Check className="h-3 w-3 shrink-0" />}
                     {label}
                   </button>
                 );
@@ -467,8 +474,8 @@ export const SettingsCredentialsTab: React.FC<SettingsCredentialsTabProps> = ({
                     <Wifi className="h-3 w-3" /> {asrTesting ? "测试中..." : "测试连接"}
                   </button>
                   {asrTest && (
-                    <span className={`text-[11px] font-semibold ${asrTest.ok ? "text-emerald-500" : "text-red-500"}`}>
-                      {asrTest.ok ? "✓ " : "✗ "}
+                    <span className={`inline-flex items-center gap-1 text-[11px] font-semibold ${asrTest.ok ? "text-[var(--rl-ok)]" : "text-[var(--rl-danger)]"}`}>
+                      {asrTest.ok ? <Check className="h-3 w-3 shrink-0" /> : <X className="h-3 w-3 shrink-0" />}
                       {asrTest.message}
                     </span>
                   )}

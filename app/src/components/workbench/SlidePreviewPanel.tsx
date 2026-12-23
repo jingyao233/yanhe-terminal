@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { Columns2, Film, FolderUp, Maximize2, Rows3, Trash2 } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
+import { handleDragEdgeAutoScroll } from "../../lib/dragAutoScroll";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
 import { SlideLightboxModal } from "./SlideLightboxModal";
 
@@ -112,7 +113,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
         controls
         preload="metadata"
         src={`${engineUrl}/api/media/video?path=${encodeURIComponent(
-          `${sessionDetail.session_dir}\\slides\\${clip.file}`
+          `${sessionDetail.session_dir}/slides/${clip.file}`
         )}`}
         className="aspect-video w-full border border-[var(--rl-line)] bg-black"
       />
@@ -122,6 +123,9 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   useEffect(() => {
     setLightboxIndex(null);
     setSlideImgVer((v) => v + 1);
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
   }, [sessionDetail.session_dir]);
 
   const scrollSlideIntoPanel = (slideZeroIdx: number) => {
@@ -130,8 +134,8 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
     if (!container || !targetEl) return;
     const cRect = container.getBoundingClientRect();
     const eRect = targetEl.getBoundingClientRect();
-    const targetTop =
-      container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + eRect.height / 2;
+    const topPad = Math.min(48, Math.max(16, container.clientHeight * 0.06));
+    const targetTop = container.scrollTop + (eRect.top - cRect.top) - topPad;
     container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
   };
 
@@ -184,7 +188,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
       const slides = sessionDetail.slides;
       if (!container || slides.length === 0) return;
       const rect = container.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
+      const midY = rect.top + Math.min(160, Math.max(64, rect.height * 0.22));
 
       let bestIdx = 0;
       let bestDist = Infinity;
@@ -252,7 +256,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   };
 
   return (
-    <RhinePanelFrame className="flex h-[66vh] flex-col p-4">
+    <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
       {renderHeader(
         <div className="flex items-center gap-1.5">
           {onImportSlides && (
@@ -374,6 +378,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
             }}
             onDragOver={(e) => {
               e.preventDefault();
+              handleDragEdgeAutoScroll(e, scrollContainerRef.current);
               if (dragSlideId && dragSlideId !== sl.slide_id) {
                 setDropTargetSlideId(sl.slide_id);
               }
@@ -428,6 +433,17 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                   </TechTooltip>
                 </>
               )}
+              {sl.steps && sl.steps.length > 0 && (
+                <TechTooltip compact label={`本页保留 ${sl.steps.length} 个历史分步 + 完整版，点击放大可切换回看`}>
+                  <button
+                    type="button"
+                    onClick={() => setLightboxIndex(idx)}
+                    className="pointer-events-auto absolute bottom-1.5 left-1.5 border border-[var(--rl-line-strong)] bg-[var(--rl-bg)]/90 px-1.5 py-0.5 font-mono-tech text-[9px] font-semibold text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                  >
+                    {sl.steps.length + 1} 步
+                  </button>
+                </TechTooltip>
+              )}
               <TechTooltip compact label="放大看高清大图">
                 <button
                   type="button"
@@ -450,7 +466,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                   </span>
                   <span>
                     {sl.slide_id}
-                    {sl.segments[0] ? ` · ${Math.round(sl.segments[0].start_sec)}s` : ""}
+                    {sl.segments[0] ? ` · ${fmtSec(sl.segments[0].start_sec)}` : ""}
                   </span>
                 </button>
               </TechTooltip>
@@ -498,7 +514,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                   <button
                     aria-label="删除此页幻灯片"
                     onClick={() => void onDeleteSlide(sl.slide_id)}
-                    className="text-[var(--rl-line-strong)] opacity-60 transition-colors group-hover:opacity-100 group-focus-within:opacity-100 hover:text-red-600"
+                    className="text-[var(--rl-line-strong)] opacity-60 transition-colors group-hover:opacity-100 group-focus-within:opacity-100 hover:text-[var(--rl-danger)]"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>

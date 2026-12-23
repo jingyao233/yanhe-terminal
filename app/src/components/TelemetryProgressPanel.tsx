@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { Check } from "lucide-react";
 import type { PipelineStepOptions, SourceMode } from "../store/useStudioStore";
 import { TechTooltip } from "./TechTooltip";
 
@@ -128,11 +129,11 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
           <span
             className={`inline-block h-2 w-2 ${
               isError
-                ? "bg-red-500"
+                ? "bg-[var(--rl-danger)]"
                 : isSkipped
-                  ? "bg-amber-500"
+                  ? "bg-[var(--rl-warn)]"
                   : isDone
-                    ? "bg-emerald-500"
+                    ? "bg-[var(--rl-ok)]"
                     : `bg-[var(--rl-accent)] ${motionDecor ? "rhine-breathe" : ""}`
             }`}
           />
@@ -142,7 +143,7 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
           <span
             className={`border px-1.5 py-0.5 text-[10px] ${
               isSkipped
-                ? "border-amber-500/60 bg-amber-500/15 font-semibold text-amber-600"
+                ? "border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] font-semibold text-[var(--rl-warn)]"
                 : "border-[var(--rl-line)] bg-[var(--rl-panel)] text-[var(--rl-ink-2)]"
             }`}
           >
@@ -199,8 +200,14 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
                 <span className={current ? "font-semibold text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
                   {step.code}
                 </span>
-                <span className={completed ? "text-emerald-600" : current ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}>
-                  {completed ? "✓" : current ? "●" : "·"}
+                <span className={`inline-flex items-center ${completed ? "text-[var(--rl-ok)]" : current ? "text-[var(--rl-accent)]" : "text-[var(--rl-muted)]"}`}>
+                  {completed ? (
+                    <Check className="h-3 w-3" />
+                  ) : current ? (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--rl-accent)]" />
+                  ) : (
+                    <span className="h-1 w-1 rounded-full bg-[var(--rl-line-strong)]" />
+                  )}
                 </span>
               </div>
               <div
@@ -240,9 +247,9 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
         <div
           className={`relative h-full transition-all duration-500 ease-out ${
             isError
-              ? "bg-red-500"
+              ? "bg-[var(--rl-danger)]"
               : isDone
-                ? "bg-emerald-600"
+                ? "bg-[var(--rl-ok)]"
                 : "bg-[var(--rl-accent)]"
           }`}
           style={{ width: `${Math.min(100, Math.max(running ? 2 : 0, displayPercent))}%` }}
@@ -298,7 +305,7 @@ export const TelemetryProgressPanel: React.FC<TelemetryProgressPanelProps> = ({
                   <span className="shrink-0 text-[10px]">[{formatClock(item.timestampMs)}]</span>
                   <span
                     className={`w-16 shrink-0 truncate uppercase ${
-                      item.stage === "batch_skip" ? "font-semibold text-amber-600" : "text-[var(--rl-accent)]"
+                      item.stage === "batch_skip" ? "font-semibold text-[var(--rl-warn)]" : "text-[var(--rl-accent)]"
                     }`}
                   >
                     {item.stage === "batch_skip" ? "已跳过" : item.stage}

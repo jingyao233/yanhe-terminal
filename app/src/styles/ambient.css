@@ -1,0 +1,446 @@
+/* ============================================================================
+   9-Theme Unique Ambient Background Animations (Pure GPU transform / opacity)
+   ============================================================================ */
+
+/* 1. 原典灰: 暖金日光斜移 + 制图游标十字巡游 */
+@keyframes rl-sun-drift {
+  0%, 100% { transform: translate3d(-12%, -8%, 0) rotate(-18deg); opacity: 0.48; }
+  50% { transform: translate3d(18%, 6%, 0) rotate(-18deg); opacity: 0.72; }
+}
+.rl-amb-sun-beam {
+  position: absolute;
+  top: -20%;
+  left: -10%;
+  width: 58%;
+  height: 150%;
+  background: linear-gradient(90deg, transparent, rgba(196, 131, 61, 0.14), rgba(255, 250, 240, 0.34), transparent);
+  will-change: transform, opacity;
+  animation: rl-sun-drift 16s ease-in-out infinite;
+}
+.rl-amb-caliper-wrap {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  width: 96px;
+  height: 58px;
+  opacity: 0.5;
+  border-right: 1px solid rgba(155, 107, 54, 0.42);
+  border-bottom: 1px solid rgba(155, 107, 54, 0.42);
+}
+@keyframes rl-caliper-x {
+  0%, 100% { transform: translateX(0); }
+  50% { transform: translateX(58px); }
+}
+@keyframes rl-caliper-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(34px); }
+}
+.rl-amb-caliper-v {
+  position: absolute;
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: rgba(155, 107, 54, 0.42);
+  animation: rl-caliper-x 10s ease-in-out infinite;
+}
+.rl-amb-caliper-h {
+  position: absolute;
+  top: 10px;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: rgba(155, 107, 54, 0.42);
+  animation: rl-caliper-y 7.5s ease-in-out infinite;
+}
+.rl-amb-caliper-dot {
+  position: absolute;
+  left: 9px;
+  top: 7px;
+  width: 7px;
+  height: 7px;
+  border: 1px solid rgba(155, 107, 54, 0.72);
+  background: rgba(155, 107, 54, 0.24);
+  animation: rl-caliper-x 10s ease-in-out infinite;
+}
+
+/* 2. 黑曜橙: 战术雷达扇面 + 边缘坐标信标 */
+@keyframes rl-radar-turn {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.rl-amb-radar {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  width: 116px;
+  height: 116px;
+  opacity: 0.44;
+}
+.rl-amb-radar-arm {
+  transform-origin: 110px 110px;
+  will-change: transform;
+  animation: rl-radar-turn 9s linear infinite;
+}
+@keyframes rl-beacon-pulse {
+  0%, 100% { opacity: 0.2; transform: scale(0.85); }
+  50% { opacity: 0.9; transform: scale(1.25); }
+}
+.rl-amb-beacon {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  background: #ff6b1a;
+  box-shadow: 0 0 10px rgba(255, 107, 26, 0.7);
+  animation: rl-beacon-pulse 3.2s ease-in-out infinite;
+}
+
+/* 3. 深空青: 双色星云漂移 + 斜倾星轨卫星 */
+@keyframes rl-nebula-float {
+  0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 0.45; }
+  50% { transform: translate3d(28px, 16px, 0) scale(1.08); opacity: 0.78; }
+}
+.rl-amb-nebula {
+  position: absolute;
+  border-radius: 999px;
+  will-change: transform, opacity;
+  animation: rl-nebula-float 18s ease-in-out infinite;
+}
+.rl-amb-nebula-a {
+  left: 16%;
+  top: 8%;
+  width: 420px;
+  height: 260px;
+  background: radial-gradient(ellipse, rgba(56, 189, 248, 0.16), transparent 68%);
+}
+.rl-amb-nebula-b {
+  right: 12%;
+  bottom: 10%;
+  width: 380px;
+  height: 240px;
+  background: radial-gradient(ellipse, rgba(99, 102, 241, 0.15), transparent 68%);
+  animation-delay: -9s;
+}
+.rl-amb-orbit {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  width: 128px;
+  height: 98px;
+  opacity: 0.5;
+}
+@keyframes rl-sat-orbit-a {
+  0% { transform: translate(108px, 0); }
+  25% { transform: translate(0, 42px); }
+  50% { transform: translate(-108px, 0); }
+  75% { transform: translate(0, -42px); }
+  100% { transform: translate(108px, 0); }
+}
+@keyframes rl-sat-orbit-b {
+  0% { transform: translate(-84px, 0); }
+  25% { transform: translate(0, -30px); }
+  50% { transform: translate(84px, 0); }
+  75% { transform: translate(0, 30px); }
+  100% { transform: translate(-84px, 0); }
+}
+.rl-amb-sat-a { animation: rl-sat-orbit-a 14s linear infinite; }
+.rl-amb-sat-b { animation: rl-sat-orbit-b 22s linear infinite; }
+
+/* 4. 白匣: 棱镜折射光带 + 反向光学细环 */
+@keyframes rl-caustic-sweep {
+  0%, 100% { transform: translate3d(-25%, 0, 0) skewX(-22deg); opacity: 0.35; }
+  50% { transform: translate3d(20%, 0, 0) skewX(-22deg); opacity: 0.72; }
+}
+.rl-amb-caustic {
+  position: absolute;
+  top: -10%;
+  height: 120%;
+  will-change: transform, opacity;
+  animation: rl-caustic-sweep 14s ease-in-out infinite;
+}
+.rl-amb-caustic-a {
+  left: 18%;
+  width: 220px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), rgba(59, 130, 246, 0.12), transparent);
+}
+.rl-amb-caustic-b {
+  left: 56%;
+  width: 160px;
+  background: linear-gradient(90deg, transparent, rgba(14, 165, 233, 0.14), rgba(255, 255, 255, 0.45), transparent);
+  animation-delay: -7s;
+  animation-duration: 18s;
+}
+.rl-amb-lens {
+  position: absolute;
+  right: 14px;
+  bottom: 12px;
+  width: 108px;
+  height: 108px;
+  opacity: 0.46;
+}
+.rl-amb-lens-cw {
+  transform-origin: 90px 90px;
+  animation: rl-radar-turn 24s linear infinite;
+}
+@keyframes rl-lens-turn-ccw {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+.rl-amb-lens-ccw {
+  transform-origin: 90px 90px;
+  animation: rl-lens-turn-ccw 32s linear infinite;
+}
+
+/* 5. 墨屏: 无眩光 12 步机械刻度盘 + 低频墨点潮汐 */
+.rl-amb-eink-dial {
+  position: absolute;
+  right: 16px;
+  bottom: 24px;
+  width: 68px;
+  height: 68px;
+  opacity: 0.5;
+}
+@keyframes rl-eink-step {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.rl-amb-eink-hand {
+  transform-origin: 60px 60px;
+  animation: rl-eink-step 12s steps(12, end) infinite;
+}
+.rl-amb-eink-dots {
+  position: absolute;
+  right: 24px;
+  bottom: 10px;
+  display: flex;
+  gap: 7px;
+  opacity: 0.6;
+}
+@keyframes rl-eink-dot {
+  0%, 100% { opacity: 0.22; }
+  50% { opacity: 0.82; }
+}
+.rl-amb-eink-dots span {
+  width: 6px;
+  height: 6px;
+  background: #111111;
+  animation: rl-eink-dot 2.4s steps(2, end) infinite;
+}
+
+/* 6. 示波器: CRT 垂直扫描亮线 + 底部实时波形 */
+@keyframes rl-crt-scan {
+  0% { transform: translateY(-20px); opacity: 0; }
+  12% { opacity: 0.65; }
+  88% { opacity: 0.65; }
+  100% { transform: translateY(102vh); opacity: 0; }
+}
+.rl-amb-crt-beam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  opacity: 0.28;
+  background: linear-gradient(90deg, transparent, rgba(245, 166, 35, 0.55), rgba(253, 230, 176, 0.7), rgba(245, 166, 35, 0.55), transparent);
+  box-shadow: 0 0 12px rgba(245, 166, 35, 0.3);
+  will-change: transform, opacity;
+  animation: rl-crt-scan 7.5s linear infinite;
+}
+.rl-amb-crt-wave-wrap {
+  position: absolute;
+  left: 224px;
+  right: 0;
+  bottom: 2px;
+  height: 22px;
+  opacity: 0.58;
+}
+@keyframes rl-crt-wave-scroll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-400px); }
+}
+.rl-amb-crt-wave {
+  will-change: transform;
+  animation: rl-crt-wave-scroll 6s linear infinite;
+}
+
+/* 7. 导视牌: 地铁轨道光点穿梭 + 交通信号灯方阵 */
+.rl-amb-transit-track-h {
+  position: absolute;
+  left: 224px;
+  right: 0;
+  bottom: 4px;
+  height: 2px;
+  background: rgba(11, 12, 12, 0.18);
+}
+@keyframes rl-transit-x {
+  0% { transform: translateX(-20px); opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translateX(calc(100vw - 224px)); opacity: 0; }
+}
+.rl-amb-transit-dot-h {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 24px;
+  height: 6px;
+  background: #e53917;
+  will-change: transform;
+  animation: rl-transit-x 8.5s linear infinite;
+}
+.rl-amb-transit-track-v {
+  position: absolute;
+  right: 4px;
+  top: 48px;
+  bottom: 0;
+  width: 2px;
+  background: rgba(11, 12, 12, 0.18);
+}
+@keyframes rl-transit-y {
+  0% { transform: translateY(-20px); opacity: 0; }
+  10% { opacity: 1; }
+  90% { opacity: 1; }
+  100% { transform: translateY(calc(100vh - 48px)); opacity: 0; }
+}
+.rl-amb-transit-dot-v {
+  position: absolute;
+  left: -2px;
+  top: 0;
+  width: 6px;
+  height: 24px;
+  background: #0b0c0c;
+  will-change: transform;
+  animation: rl-transit-y 11s linear infinite;
+}
+.rl-amb-signal-blocks {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  display: flex;
+  gap: 5px;
+  opacity: 0.72;
+}
+@keyframes rl-signal-cycle {
+  0%, 32% { background: #e53917; opacity: 0.9; }
+  33%, 100% { background: #0b0c0c; opacity: 0.18; }
+}
+.rl-amb-signal-blocks span {
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid #0b0c0c;
+  animation: rl-signal-cycle 3.6s steps(1, end) infinite;
+}
+
+/* 8. 暗房: 安全灯暖晕呼吸 + 显影涟漪圈 */
+@keyframes rl-safelight-breathe {
+  0%, 100% { opacity: 0.42; transform: scale(0.96); }
+  50% { opacity: 0.88; transform: scale(1.06); }
+}
+.rl-amb-safelight {
+  position: absolute;
+  left: 30%;
+  top: -80px;
+  width: 480px;
+  height: 260px;
+  border-radius: 999px;
+  background: radial-gradient(ellipse, rgba(224, 90, 71, 0.24), transparent 70%);
+  will-change: transform, opacity;
+  animation: rl-safelight-breathe 8s ease-in-out infinite;
+}
+.rl-amb-ripple-wrap {
+  position: absolute;
+  right: 18px;
+  bottom: 16px;
+  width: 104px;
+  height: 104px;
+  opacity: 0.48;
+}
+@keyframes rl-ripple-expand {
+  0% { transform: scale(0.18); opacity: 0.72; }
+  100% { transform: scale(1.2); opacity: 0; }
+}
+.rl-amb-ripple {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  border: 1.2px solid rgba(214, 174, 130, 0.52);
+  will-change: transform, opacity;
+  animation: rl-ripple-expand 6.5s ease-out infinite;
+}
+
+/* 9. 苔藓: 生物微气泡上浮 + 叶绿柔光潮汐 */
+@keyframes rl-moss-tide {
+  0%, 100% { opacity: 0.4; transform: translateY(0); }
+  50% { opacity: 0.8; transform: translateY(14px); }
+}
+.rl-amb-moss-tide {
+  position: absolute;
+  left: 20%;
+  top: -60px;
+  width: 580px;
+  height: 260px;
+  border-radius: 999px;
+  background: radial-gradient(ellipse, rgba(43, 138, 107, 0.18), transparent 70%);
+  will-change: transform, opacity;
+  animation: rl-moss-tide 10s ease-in-out infinite;
+}
+@keyframes rl-bubble-rise {
+  0% { transform: translateY(0) translateX(0) scale(0.75); opacity: 0; }
+  15% { opacity: 0.65; }
+  50% { transform: translateY(-48vh) translateX(12px) scale(1); }
+  85% { opacity: 0.45; }
+  100% { transform: translateY(-96vh) translateX(-6px) scale(1.1); opacity: 0; }
+}
+.rl-amb-bubble {
+  position: absolute;
+  bottom: -24px;
+  border-radius: 999px;
+  opacity: 0.48;
+  border: 1.2px solid rgba(43, 138, 107, 0.56);
+  background: radial-gradient(circle at 30% 30%, rgba(255, 255, 255, 0.65), rgba(43, 138, 107, 0.12));
+  will-change: transform, opacity;
+  animation: rl-bubble-rise 12s linear infinite;
+}
+
+
+@media (prefers-reduced-motion: reduce) {
+  .rhine-cursor-flow,
+  .rhine-progress-stripes,
+  .rhine-breathe,
+  .rhine-eq-bar,
+  .rhine-hazard-light,
+  .rhine-toast-stream,
+  .rhine-ping,
+  .rhine-ecg-line,
+  .rhine-radar-sweep,
+  .rhine-header-rail::after,
+  .rhine-telemetry-sweep::after,
+  .rhine-telemetry-sweep-overlay::after,
+  .rl-skeleton-bar,
+  .rl-amb-sun-beam,
+  .rl-amb-caliper-h,
+  .rl-amb-caliper-v,
+  .rl-amb-caliper-dot,
+  .rl-amb-radar-arm,
+  .rl-amb-beacon,
+  .rl-amb-nebula,
+  .rl-amb-sat-a,
+  .rl-amb-sat-b,
+  .rl-amb-caustic,
+  .rl-amb-lens-cw,
+  .rl-amb-lens-ccw,
+  .rl-amb-eink-hand,
+  .rl-amb-eink-dots span,
+  .rl-amb-crt-beam,
+  .rl-amb-crt-wave,
+  .rl-amb-transit-dot-h,
+  .rl-amb-transit-dot-v,
+  .rl-amb-signal-blocks span,
+  .rl-amb-safelight,
+  .rl-amb-ripple,
+  .rl-amb-moss-tide,
+  .rl-amb-bubble {
+    animation: none !important;
+  }
+}
+

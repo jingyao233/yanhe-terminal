@@ -13,7 +13,7 @@ interface SketchPadModalProps {
 const detectDarkTheme = (): boolean => {
   if (typeof document === "undefined") return false;
   const theme = document.documentElement.getAttribute("data-theme") || "";
-  return ["obsidian-amber", "deep-cyan", "oscilloscope", "darkroom"].includes(theme);
+  return ["dark-orange", "dark-blue", "amber-crt", "darkroom"].includes(theme);
 };
 
 export const SketchPadModal: React.FC<SketchPadModalProps> = ({ open, onClose, onInsertImage }) => {
@@ -82,7 +82,7 @@ export const SketchPadModal: React.FC<SketchPadModalProps> = ({ open, onClose, o
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-[9992] flex items-center justify-center bg-black/55 backdrop-blur-sm"
+          className="fixed inset-0 z-[9992] flex items-center justify-center bg-[var(--rl-overlay)] backdrop-blur-sm"
           onClick={onClose}
         >
           <motion.div

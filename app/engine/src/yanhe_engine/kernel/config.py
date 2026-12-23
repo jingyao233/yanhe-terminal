@@ -47,6 +47,7 @@ class LlmPolicyConfig(BaseModel):
     model: str = "qwen3.5-flash"
     base_url: str = "https://dashscope.aliyuncs.com/compatible-mode/v1"
     note_preset: Literal["detailed", "exam", "formula", "code"] = "detailed"
+    note_source_focus: Literal["balanced", "speech", "slides"] = "balanced"
     enable_ai_notes: bool = True
     enable_ai_hotwords: bool = False
     enable_ai_title: bool = True

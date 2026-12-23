@@ -3,13 +3,21 @@ import { AnimatePresence, motion } from "framer-motion";
 
 export const BOOT_INTRO_MODE_KEY = "yanhe_boot_intro_mode";
 const BOOT_INTRO_LAST_DATE_KEY = "yanhe_boot_intro_last_date";
+const BOOT_INTRO_LAST_VER_KEY = "yanhe_boot_intro_last_ver";
 
 export type BootIntroMode = "daily" | "always" | "off";
 
-function shouldShowBootIntro(): boolean {
+function shouldShowBootIntro(appVersion?: string): boolean {
   try {
     const mode = (localStorage.getItem(BOOT_INTRO_MODE_KEY) as BootIntroMode | null) ?? "daily";
     if (mode === "off") return false;
+    if (appVersion) {
+      const prevVer = localStorage.getItem(BOOT_INTRO_LAST_VER_KEY);
+      if (prevVer !== appVersion) {
+        localStorage.setItem(BOOT_INTRO_LAST_VER_KEY, appVersion);
+        return true;
+      }
+    }
     if (mode === "always") return true;
     const today = new Date().toISOString().slice(0, 10);
     const last = localStorage.getItem(BOOT_INTRO_LAST_DATE_KEY);
@@ -22,17 +30,24 @@ function shouldShowBootIntro(): boolean {
 }
 
 interface RhineBootIntroProps {
+  engineReady?: boolean;
+  appVersion?: string;
   onComplete?: () => void;
 }
 
-export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({ onComplete }) => {
-  const [visible, setVisible] = useState<boolean>(() => shouldShowBootIntro());
+export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({
+  engineReady = true,
+  appVersion,
+  onComplete,
+}) => {
+  const [visible, setVisible] = useState<boolean>(() => shouldShowBootIntro(appVersion));
   const [stageIdx, setStageIdx] = useState(0);
+  const [minAnimDone, setMinAnimDone] = useState(false);
 
   const stages = [
     "01 // ID CONFIRMED : YANHE TERMINAL",
     "02 // REQUEST RECEIVED · START PROCESSING...",
-    "03 // ACCESS GRANTED · INTERNAL DATABASE",
+    engineReady ? "03 // ACCESS GRANTED · INTERNAL DATABASE" : "03 // SYNCING · 正在唤醒本地分析引擎...",
   ];
 
   useEffect(() => {
@@ -40,18 +55,27 @@ export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({ onComplete }) =>
       onComplete?.();
       return;
     }
-    const t1 = window.setTimeout(() => setStageIdx(1), 520);
-    const t2 = window.setTimeout(() => setStageIdx(2), 1060);
-    const t3 = window.setTimeout(() => {
+    const t1 = window.setTimeout(() => setStageIdx(1), 850);
+    const t2 = window.setTimeout(() => setStageIdx(2), 1700);
+    const tMin = window.setTimeout(() => setMinAnimDone(true), 2400);
+    const tMax = window.setTimeout(() => {
       setVisible(false);
       onComplete?.();
-    }, 1680);
+    }, 12000);
     return () => {
       window.clearTimeout(t1);
       window.clearTimeout(t2);
-      window.clearTimeout(t3);
+      window.clearTimeout(tMin);
+      window.clearTimeout(tMax);
     };
-  }, [visible, onComplete]);
+  }, [visible]);
+
+  useEffect(() => {
+    if (visible && minAnimDone && engineReady) {
+      setVisible(false);
+      onComplete?.();
+    }
+  }, [visible, minAnimDone, engineReady]);
 
   return (
     <AnimatePresence>
@@ -100,7 +124,7 @@ export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({ onComplete }) =>
                 strokeWidth="1.4"
                 initial={{ pathLength: 0 }}
                 animate={{ pathLength: 1 }}
-                transition={{ duration: 0.72, ease: [0.22, 1, 0.36, 1] }}
+                transition={{ duration: 1.2, ease: [0.22, 1, 0.36, 1] }}
               />
               <motion.circle
                 cx="60"
@@ -111,8 +135,8 @@ export const RhineBootIntro: React.FC<RhineBootIntroProps> = ({ onComplete }) =>
                 strokeWidth="1.2"
                 strokeDasharray="18 10"
                 initial={{ pathLength: 0, rotate: 0 }}
-                animate={{ pathLength: 1, rotate: stageIdx >= 1 ? 120 : 0 }}
-                transition={{ duration: 0.85, ease: [0.22, 1, 0.36, 1] }}
+                animate={{ pathLength: 1, rotate: stageIdx >= 1 ? 150 : 0 }}
+                transition={{ duration: 1.45, ease: [0.22, 1, 0.36, 1] }}
                 style={{ transformOrigin: "60px 60px" }}
               />
             </svg>

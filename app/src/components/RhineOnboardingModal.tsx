@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowRight,
   Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
   Cpu,
@@ -19,7 +20,7 @@ import {
 import { RhineHeaderTelemetry } from "./RhineDecorations";
 import type { Tier } from "../store/useStudioStore";
 
-export const ONBOARDING_DONE_KEY = "yanhe_onboarding_v1_done";
+export const ONBOARDING_DONE_KEY = "yanhe_onboarding_v2_done";
 
 export function shouldShowOnboarding(): boolean {
   try {
@@ -79,12 +80,26 @@ const GUIDE_STEPS: GuideStep[] = [
     bullets: [
       { label: "时间锚点", text: "点击任意一页 PPT、逐字稿某一段或笔记里的时间/范围页码徽章，视频与课件立刻精确跳转。" },
       { label: "指哪问哪", text: "鼠标悬停在没听懂的一页 PPT 上点「问 AI」，或直接框选局部公式截图，AI 会结合当段讲解直接答疑。" },
-      { label: "自由排版", text: "支持 6 大模块顺序与 S/M/L 尺寸切换、内嵌视频页间穿插播放，笔记区支持公式、流程图与全宽放大阅读。" },
+      { label: "自由拖拽分栏", text: "工作台两行面板均支持自由拖动分隔条调整大小（双击分隔条一键复位，布局自动记忆），笔记区支持全宽放大与公式/流程图预览。" },
+      { label: "阅读线同步", text: "点击 PPT/逐字稿跳转时，笔记自动停在上方舒适阅读线（而非死板居中）；在课程档案点击「重跑流程」会强制清空旧缓存重建逐字稿。" },
     ],
-    tip: "如果课堂里有现成的 PDF 讲义，可在幻灯片面板一键合并导入，与视频笔记同步联动。",
+    tip: "如果课堂里有现成的 PDF 讲义，可在幻灯片面板一键合并导入；笔记编辑按 Ctrl + S 即可快速保存。",
   },
   {
     code: "04",
+    tag: "EXAM_PREP // 考前复习与题库",
+    title: "精编讲义 + 考前题库，真题专刷一步到位",
+    subtitle: "顶栏可在「精编讲义」与「题库专训」间一键切换（按课自动记忆上次位置），复习背诵与刷题检测闭环衔接。",
+    bullets: [
+      { label: "真题与 AI 出题", text: "支持导入 PDF / Word / 扫描件真题（自动视觉识图）与精编自测；AI 出题按 5 题微批次接力最多 60 题，可自定义方向与叠加老师考情原话。" },
+      { label: "单卡与整卷连刷", text: "单卡支持快捷键（Space/A/S/D），整卷模式可连续滚动批量作答并一键判分；自动区分单选、多选、判断（正确/错误）与填空输入框。" },
+      { label: "自动记录防剧透", text: "作答即自动记录 SM-2 进度与错题本（开「演练模式」则不改进度）；解析区可独立隐藏「考点标签」与「踩分点」。" },
+      { label: "模考与导卷共享", text: "支持全屏「限时模考」、错因统计、题库体检，以及导出 Word 空白/解析卷与 JSON 共享题库包。" },
+    ],
+    tip: "从左侧「考前复习」进入后，可点击右侧「公式速查」随时对照全课公式与对比总表。",
+  },
+  {
+    code: "05",
     tag: "ARCHIVE // 档案与复习",
     title: "双视图档案库，毫秒搜遍全库逐字稿",
     subtitle: "学完的课程会自动按学期与自然课次顺序归档，既可直观浏览，也能随时调出整门课的知识脉络。",
@@ -96,7 +111,7 @@ const GUIDE_STEPS: GuideStep[] = [
     tip: "每节课转写时都会自动提取当页 PPT 专业名词作为热词，用拼音模糊音匹配大幅减少术语错别字。",
   },
   {
-    code: "05",
+    code: "06",
     tag: "SCHEDULE // 课表与 DDL",
     title: "教务考试一键导入，作业 DDL 自动提取",
     subtitle: "把听课过程中容易漏掉的考核信息与时间节点收拢在一起，减少临考前手忙脚乱。",
@@ -108,7 +123,7 @@ const GUIDE_STEPS: GuideStep[] = [
     tip: "也支持直接导入课程群截图，让多模态大模型帮你把图里的考核要求和截止时间识别出来。",
   },
   {
-    code: "06",
+    code: "07",
     tag: "SYSTEM // 空间减负与更新",
     title: "默认不留大视频，轻薄本也能顺滑跑",
     subtitle: "所有资料默认保存在本地文件夹，存储空间与性能功耗完全由您自己掌控。",
@@ -120,7 +135,7 @@ const GUIDE_STEPS: GuideStep[] = [
     tip: "准备就绪。您可以先去设置页配好 Token 与大模型，或者直接输入第一节课次编号体验。",
   },
   {
-    code: "07",
+    code: "08",
     tag: "PERFORMANCE // 提速与支持",
     title: "想快 8 倍？装上显卡加速包",
     subtitle: "语音转写默认走 CPU，一节课可能要 40 分钟；装上免费的显卡加速包后约 5 分钟，而且是一次性下载、升级不丢。",
@@ -195,7 +210,7 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
               </div>
             </motion.div>
           ))}
-          <div className="hidden sm:flex items-center gap-1.5 border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 font-mono-tech text-[10px] text-emerald-500">
+          <div className="hidden sm:flex items-center gap-1.5 border border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] px-2.5 py-1.5 font-mono-tech text-[10px] text-[var(--rl-ok)]">
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>本地加密</span>
           </div>
@@ -223,6 +238,28 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
       );
     case 3:
       return (
+        <div className="relative flex h-32 w-full items-center justify-around gap-3 overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-field)] px-5">
+          {[
+            { title: "真题 / AI 出题", desc: "支持扫描件识图与微批次" },
+            { title: "单卡 / 整卷连刷", desc: "单多选·判断·填空自动判分" },
+            { title: "模考 / 导卷共享", desc: "限时考场与 Word / JSON" },
+          ].map((item, i) => (
+            <motion.div
+              key={item.title}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: i * 0.1 }}
+              className="flex flex-1 flex-col items-center border border-[var(--rl-accent)]/40 bg-[var(--rl-surface)] px-3 py-3 text-center"
+            >
+              <Sparkles className="mb-1 h-4 w-4 text-[var(--rl-accent)]" />
+              <span className="font-mono-tech text-[11px] font-bold text-[var(--rl-ink)]">{item.title}</span>
+              <span className="mt-0.5 text-[10px] text-[var(--rl-muted)]">{item.desc}</span>
+            </motion.div>
+          ))}
+        </div>
+      );
+    case 4:
+      return (
         <div className="relative flex h-32 w-full items-center justify-around overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-field)] px-6">
           {[
             { title: "3D 展柜 / 网格", desc: "拖拽转移归档" },
@@ -243,7 +280,7 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
           ))}
         </div>
       );
-    case 4:
+    case 5:
       return (
         <div className="relative flex h-32 w-full items-center justify-between overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-field)] px-6">
           <div className="flex items-center gap-3">
@@ -256,12 +293,14 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
             </div>
           </div>
           <div className="hidden sm:flex flex-col gap-1 font-mono-tech text-[10px]">
-            <span className="border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 text-emerald-500">✓ 考试安排已导入</span>
+            <span className="inline-flex items-center gap-1 border border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] px-2 py-0.5 text-[var(--rl-ok)]">
+              <Check className="h-3 w-3 shrink-0" /> 考试安排已导入
+            </span>
             <span className="border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)] px-2 py-0.5 text-[var(--rl-accent)]">! 2 项待确认 DDL</span>
           </div>
         </div>
       );
-    case 6:
+    case 7:
       return (
         <div className="relative flex h-32 w-full items-center justify-around gap-4 overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-field)] px-6">
           <div className="flex-1 space-y-2.5">
@@ -272,14 +311,14 @@ const StepVisualDiagram: React.FC<{ stepIdx: number }> = ({ stepIdx }) => {
               <div key={row.label}>
                 <div className="mb-1 flex items-center justify-between font-mono-tech text-[10px]">
                   <span className="text-[var(--rl-ink-2)]">{row.label}</span>
-                  <span className={row.accent ? "text-emerald-500" : "text-[var(--rl-muted)]"}>{row.text}</span>
+                  <span className={row.accent ? "text-[var(--rl-ok)]" : "text-[var(--rl-muted)]"}>{row.text}</span>
                 </div>
                 <div className="h-2 w-full bg-[var(--rl-line)]">
                   <motion.div
                     initial={{ width: 0 }}
                     animate={{ width: row.width }}
                     transition={{ duration: 0.7, ease: "easeOut" }}
-                    className={row.accent ? "h-full bg-emerald-500" : "h-full bg-[var(--rl-muted)]"}
+                    className={row.accent ? "h-full bg-[var(--rl-ok)]" : "h-full bg-[var(--rl-muted)]"}
                   />
                 </div>
               </div>
@@ -369,7 +408,7 @@ export const RhineOnboardingModal: React.FC<RhineOnboardingModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 12, scale: 0.98 }}
             transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
-            className="rhine-chamfer relative flex w-full max-w-4xl flex-col overflow-hidden border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] shadow-2xl"
+            className="rhine-chamfer relative flex w-full max-w-4xl flex-col overflow-hidden border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] rl-modal-shadow"
           >
             {/* Top progress bar */}
             <div className="h-[3px] w-full bg-[var(--rl-line)]">
@@ -423,13 +462,13 @@ export const RhineOnboardingModal: React.FC<RhineOnboardingModalProps> = ({
                         <span
                           className={`flex h-5 w-5 shrink-0 items-center justify-center font-mono-tech text-[10px] font-bold ${
                             active
-                              ? "bg-[var(--rl-accent)] text-white"
+                              ? "bg-[var(--rl-accent)] text-[var(--rl-signal-ink)]"
                               : passed
-                                ? "bg-emerald-500/20 text-emerald-500"
+                                ? "bg-[var(--rl-ok-soft)] text-[var(--rl-ok)]"
                                 : "border border-[var(--rl-line)] text-[var(--rl-muted)]"
                           }`}
                         >
-                          {passed ? "✓" : item.code}
+                          {passed ? <Check className="h-3 w-3" /> : item.code}
                         </span>
                         <span className="truncate text-xs font-semibold">{item.title}</span>
                       </button>
@@ -510,7 +549,7 @@ export const RhineOnboardingModal: React.FC<RhineOnboardingModalProps> = ({
                         <button
                           type="button"
                           onClick={() => finishAndClose("settings")}
-                          className="flex items-center gap-1.5 border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--rl-accent)] hover:bg-[var(--rl-accent)] hover:text-white"
+                          className="flex items-center gap-1.5 border border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] px-3.5 py-2 text-xs font-semibold text-[var(--rl-accent)] hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
                         >
                           <Settings className="h-3.5 w-3.5" />
                           去设置配钥匙

@@ -366,8 +366,8 @@ export const MindmapModal: React.FC<MindmapModalProps> = ({
   );
 
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
-      <div className="flex h-[86vh] w-full max-w-6xl flex-col border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] shadow-2xl">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm">
+      <div className="flex h-[86vh] w-full max-w-6xl flex-col border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] rl-modal-shadow">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rl-line)] px-5 py-3">
           <div className="flex items-center gap-2.5">
             <GitBranch className="h-4 w-4 text-[var(--rl-accent)]" />
@@ -492,7 +492,7 @@ export const MindmapModal: React.FC<MindmapModalProps> = ({
               正在构建 Mind Elixir 交互式思维导图...
             </div>
           )}
-          {errMsg && <div className="p-6 text-center text-xs text-red-500">{errMsg}</div>}
+          {errMsg && <div className="p-6 text-center text-xs text-[var(--rl-danger)]">{errMsg}</div>}
           <div ref={hostRef} className="h-full w-full" />
         </div>
 

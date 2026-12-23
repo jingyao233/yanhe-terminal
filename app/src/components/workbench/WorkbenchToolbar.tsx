@@ -1,7 +1,7 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronDown, Download, ExternalLink, FileText, GitBranch, Link2, RotateCcw, Tag } from "lucide-react";
+import { Check, ChevronDown, Download, ExternalLink, FileText, GitBranch, Link2, Plus, RotateCcw, Tag } from "lucide-react";
 import { TechTooltip } from "../TechTooltip";
 import type { SessionDetail } from "../WorkbenchView";
 
@@ -47,7 +47,7 @@ interface WorkbenchToolbarProps {
 }
 
 export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
-  engineUrl = "http://127.0.0.1:8765",
+  engineUrl = "http://127.0.0.1:18765",
   onJumpToTime,
   onJumpToSlide,
   notesDraft,
@@ -318,13 +318,13 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                 <button
                   key={m}
                   onClick={() => toggleModule(m)}
-                  className={`border px-2.5 py-1 text-[11px] font-medium transition-all duration-200 ${
+                  className={`inline-flex items-center gap-1 border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                     visibleModules[m]
                       ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
                       : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
                   }`}
                 >
-                  {visibleModules[m] ? "✓ " : "+ "}
+                  {visibleModules[m] ? <Check className="h-3 w-3 shrink-0" /> : <Plus className="h-3 w-3 shrink-0" />}
                   {metaLabels[m]}
                 </button>
               ))}
@@ -458,8 +458,8 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
             {glossaryOpen &&
               activeCourse?.path &&
               createPortal(
-                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm">
-                  <div className="w-full max-w-lg border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 shadow-2xl">
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm">
+                  <div className="w-full max-w-lg border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 rl-modal-shadow">
                     <div className="mb-3 flex items-center justify-between border-b border-[var(--rl-line)] pb-2">
                       <div>
                         <div className="font-mono-tech text-[10px] text-[var(--rl-accent)]">COURSE GLOSSARY // 术语纠错</div>
@@ -532,7 +532,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                                   return next;
                                 })
                               }
-                              className="text-[11px] text-red-500 hover:underline"
+                              className="text-[11px] text-[var(--rl-danger)] hover:underline"
                             >
                               删除
                             </button>
@@ -541,7 +541,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                       )}
                     </div>
                     {glossaryMsg && (
-                      <div className={`mt-2 text-xs ${glossaryMsg.includes("失败") || glossaryMsg.includes("无法") ? "text-red-500" : "text-emerald-600"}`}>{glossaryMsg}</div>
+                      <div className={`mt-2 text-xs ${glossaryMsg.includes("失败") || glossaryMsg.includes("无法") ? "text-[var(--rl-danger)]" : "text-[var(--rl-ok)]"}`}>{glossaryMsg}</div>
                     )}
                     <div className="mt-3 flex justify-end gap-2">
                       <button
@@ -605,7 +605,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                     onClick={() => setRerunOpen((v) => !v)}
                     className={`flex items-center gap-1.5 border px-2.5 py-1.5 font-medium transition-colors ${
                       activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty
-                        ? "border-amber-500/70 bg-amber-500/10 text-amber-500 hover:bg-amber-500 hover:text-black"
+                        ? "border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] text-[var(--rl-warn)] hover:bg-[var(--rl-warn)] hover:text-[var(--rl-signal-ink)]"
                         : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
                     }`}
                   >
@@ -637,7 +637,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                               { forceRun: true, mode: "full" }
                             );
                           }}
-                          className="mb-1 flex w-full items-center gap-2 border border-amber-500/40 bg-amber-500/10 px-2.5 py-2 text-left font-mono-tech text-[11px] font-semibold text-amber-500 hover:bg-amber-500 hover:text-black"
+                          className="mb-1 flex w-full items-center gap-2 border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-2.5 py-2 text-left font-mono-tech text-[11px] font-semibold text-[var(--rl-warn)] hover:bg-[var(--rl-warn)] hover:text-[var(--rl-signal-ink)]"
                         >
                           <RotateCcw className="h-3.5 w-3.5" /> FORCE // 强制全量解析
                         </button>
@@ -684,7 +684,7 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                   className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-1.5 text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
                 >
                   <Download className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
-                  <span>{handoutBusy ? "排版中..." : "导出讲义"}</span>
+                  <span>{handoutBusy ? "排版中..." : "导出成果"}</span>
                   <ChevronDown
                     className={`h-3.5 w-3.5 text-[var(--rl-muted)] transition-transform duration-200 ${
                       exportOpen ? "rotate-180 text-[var(--rl-accent)]" : ""
@@ -702,15 +702,16 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                     transition={{ duration: 0.16, ease: SERENE_EASE }}
                     className="absolute right-0 top-9 z-40 w-48 border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-1.5 shadow-[0_16px_40px_var(--rl-shadow)] backdrop-blur-md"
                   >
+                    <div className="px-2.5 py-1 font-mono-tech text-[10px] text-[var(--rl-muted)]">课件导出</div>
                     <button
                       type="button"
                       onClick={() => {
                         onExport("pptx");
                         setExportOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
                     >
-                      <Download className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 导出 PPTX 课件
+                      <Download className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> PPTX 课件
                     </button>
                     <button
                       type="button"
@@ -718,21 +719,10 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                         onExport("pdf");
                         setExportOpen(false);
                       }}
-                      className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
                     >
-                      <Download className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 导出 PDF 讲义
+                      <Download className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> PDF 课件（逐页原图）
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onExport("docx");
-                        setExportOpen(false);
-                      }}
-                      className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
-                    >
-                      <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 导出 Word (DOCX)
-                    </button>
-                    <div className="my-1 border-t border-[var(--rl-line)]" />
                     <TechTooltip termKey="ink_save_handout">
                       <button
                         type="button"
@@ -741,12 +731,44 @@ export const WorkbenchToolbar: React.FC<WorkbenchToolbarProps> = ({
                           setExportOpen(false);
                         }}
                         disabled={handoutBusy}
-                        className="flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-surface-soft)] disabled:opacity-50"
+                        className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-accent)] transition-colors hover:bg-[var(--rl-surface-soft)] disabled:opacity-50"
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>{handoutBusy ? "排版中..." : "2×2 省墨讲义 PDF"}</span>
                       </button>
                     </TechTooltip>
+                    <div className="my-1 border-t border-[var(--rl-line)]" />
+                    <div className="px-2.5 py-1 font-mono-tech text-[10px] text-[var(--rl-muted)]">笔记与逐字稿</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExport("docx");
+                        setExportOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> Word 笔记 (.docx)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExport("md");
+                        setExportOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> Markdown 笔记 (.md)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onExport("txt");
+                        setExportOpen(false);
+                      }}
+                      className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-xs text-[var(--rl-ink)] transition-colors hover:bg-[var(--rl-surface-soft)]"
+                    >
+                      <FileText className="h-3.5 w-3.5 text-[var(--rl-muted)]" /> 纯文本逐字稿 (.txt)
+                    </button>
                   </motion.div>
                 )}
               </AnimatePresence>

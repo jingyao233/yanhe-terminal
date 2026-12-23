@@ -5,6 +5,7 @@ import { TechTooltip } from "../TechTooltip";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
 
 interface TranscriptPanelProps {
+  sessionKey?: string;
   segments: Array<{ start?: number; start_sec?: number; end?: number; text: string; para?: number }>;
   slides?: SessionDetail["slides"];
   hasVideo: boolean;
@@ -27,6 +28,7 @@ interface TranscriptPanelProps {
 }
 
 export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
+  sessionKey,
   segments,
   slides = [],
   hasVideo,
@@ -48,6 +50,13 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   const listScrollRef = useRef<HTMLDivElement | null>(null);
   const ignoreScrollUntilRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    setTranscriptQuery("");
+    if (listScrollRef.current) {
+      listScrollRef.current.scrollTop = 0;
+    }
+  }, [sessionKey]);
 
   const filteredSegments = segments.filter((seg) =>
     !transcriptQuery.trim()
@@ -80,8 +89,8 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     if (!container || !el) return;
     const cRect = container.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
-    const targetTop =
-      container.scrollTop + (eRect.top - cRect.top) - container.clientHeight / 2 + eRect.height / 2;
+    const topPad = Math.min(120, Math.max(40, container.clientHeight * 0.22));
+    const targetTop = container.scrollTop + (eRect.top - cRect.top) - topPad;
     container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
   };
 
@@ -120,7 +129,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       const container = listScrollRef.current;
       if (!container || filteredSegments.length === 0) return;
       const rect = container.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
+      const midY = rect.top + Math.min(140, Math.max(56, rect.height * 0.22));
 
       let lo = 0;
       let hi = filteredSegments.length - 1;
@@ -169,7 +178,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   };
 
   return (
-    <RhinePanelFrame className="flex h-[54vh] flex-col p-4">
+    <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
       {renderHeader(
         <div className="flex items-center gap-2.5">
           <TechTooltip termKey="transcript_reproof">

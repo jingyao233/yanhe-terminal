@@ -173,6 +173,11 @@ def install_gpu_pack(req: GpuInstallRequest) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail=f"安装加速包失败：{exc}") from exc
     clear_whisper_cache()
     clear_hardware_probe_cache()
+    if zip_path.name == "yanhe-gpu-pack.zip":
+        try:
+            zip_path.unlink(missing_ok=True)
+        except Exception:
+            pass
     result["asr_device"] = "cuda" if result.get("status") == "installed" else "cpu"
     return result
 

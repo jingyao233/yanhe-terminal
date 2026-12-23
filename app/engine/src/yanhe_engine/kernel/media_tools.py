@@ -10,6 +10,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
+from yanhe_engine.kernel.jsonio import load_json_or
+
 
 def enhance_slide_image(session_dir: Path, slide_id: str) -> dict[str, Any]:
     """Enhance blackboard/projector slide contrast using LAB CLAHE + mild unsharp mask (C05)."""
@@ -62,10 +64,11 @@ def merge_two_slides(session_dir: Path, slide_id_a: str, slide_id_b: str) -> dic
     idx_file = slides_dir / "slides_index.json"
     if idx_file.exists():
         try:
-            data = json.loads(idx_file.read_text(encoding="utf-8"))
-            slides = data.get("slides", [])
-            data["slides"] = [s for s in slides if s.get("slide_id") != slide_id_b]
-            idx_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+            data = load_json_or(idx_file, {})
+            if isinstance(data, dict):
+                slides = data.get("slides", [])
+                data["slides"] = [s for s in slides if s.get("slide_id") != slide_id_b]
+                idx_file.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception:
             pass
     return {"status": "merged", "kept": slide_id_a, "removed": slide_id_b}
@@ -97,7 +100,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
         return len(hits) >= limit
 
     for t_file in root.rglob("transcript_cleaned.json"):
-        if any(part in t_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
+        if any(part in t_file.parts for part in ("_backups", "_models", "_runtime", "_config", "_exam_prep")):
             continue
         session_dir = t_file.parent.parent
         course_name = session_dir.parent.name
@@ -120,7 +123,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
             continue
 
     for ocr_file in root.rglob("slides_ocr.md"):
-        if any(part in ocr_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
+        if any(part in ocr_file.parts for part in ("_backups", "_models", "_runtime", "_config", "_exam_prep")):
             continue
         session_dir = ocr_file.parent.parent
         course_name = session_dir.parent.name
@@ -142,7 +145,7 @@ def global_transcript_search(root: Path, query: str, limit: int = 40) -> list[di
             continue
 
     for note_file in root.rglob("notes.md"):
-        if any(part in note_file.parts for part in ("_backups", "_models", "_runtime", "_config")):
+        if any(part in note_file.parts for part in ("_backups", "_models", "_runtime", "_config", "_exam_prep")):
             continue
         session_dir = note_file.parent.parent
         course_name = session_dir.parent.name
@@ -175,7 +178,7 @@ def get_search_presets(root: Path, limit: int = 18) -> dict[str, Any]:
                 courses.append(c_dir.name)
 
     for hw_file in root.rglob("hotwords.txt"):
-        if "_backups" in hw_file.parts or "_models" in hw_file.parts:
+        if any(part in hw_file.parts for part in ("_backups", "_models", "_runtime", "_config", "_exam_prep")):
             continue
         try:
             for raw in hw_file.read_text(encoding="utf-8").splitlines():
@@ -197,7 +200,7 @@ def build_knowledge_graph(root: Path) -> dict[str, Any]:
     edges: list[dict[str, str]] = []
 
     for meta_file in root.rglob("meta.json"):
-        if "_backups" in meta_file.parts or "_models" in meta_file.parts:
+        if any(part in meta_file.parts for part in ("_backups", "_models", "_runtime", "_config", "_exam_prep")):
             continue
         session_dir = meta_file.parent
         course_name = session_dir.parent.name
@@ -210,8 +213,8 @@ def build_knowledge_graph(root: Path) -> dict[str, Any]:
         idx_file = session_dir / "slides" / "slides_index.json"
         if idx_file.exists():
             try:
-                data = json.loads(idx_file.read_text(encoding="utf-8"))
-                for hw in (data.get("hotwords") or [])[:8]:
+                data = load_json_or(idx_file, {})
+                for hw in ((data.get("hotwords") if isinstance(data, dict) else None) or [])[:8]:
                     term = str(hw).strip()
                     if len(term) < 2:
                         continue

@@ -253,9 +253,9 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
               <span
                 className={`border px-2 py-0.5 font-mono-tech text-[11px] ${
                   tokenStatus.expired
-                    ? "border-red-400 bg-red-500/10 text-red-500"
+                    ? "border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] text-[var(--rl-danger)]"
                     : tokenStatus.valid
-                      ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600"
+                      ? "border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] text-[var(--rl-ok)]"
                       : "border-[var(--rl-line)] text-[var(--rl-muted)]"
                 }`}
               >
@@ -294,12 +294,12 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
         </div>
 
         {junkMessage && (
-          <div className="border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-[var(--rl-ink)]">
+          <div className="border border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] px-3 py-2 text-xs text-[var(--rl-ink)]">
             {junkMessage}
           </div>
         )}
         {actionError && (
-          <div className="border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          <div className="border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-3 py-2 text-xs text-[var(--rl-danger)]">
             {actionError}
           </div>
         )}
@@ -311,7 +311,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
                 <div key={p.url} className="border border-[var(--rl-line)] bg-[var(--rl-surface)] p-2">
                   <div className="truncate font-medium text-[var(--rl-ink)]">{p.name}</div>
                   <div className="mt-1 flex items-center justify-between font-mono-tech text-[11px]">
-                    <span className={p.ok ? "text-emerald-600" : "text-red-500"}>
+                    <span className={p.ok ? "text-[var(--rl-ok)]" : "text-[var(--rl-danger)]"}>
                       {p.ok ? `OK (${p.status_code ?? 200})` : "不可达"}
                     </span>
                     <span className="text-[var(--rl-muted)]">{p.latency_ms} ms</span>
@@ -322,7 +322,7 @@ export const SettingsAppearanceTab: React.FC<SettingsAppearanceTabProps> = ({
           </div>
         )}
         {backupResult && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border border-emerald-500/40 bg-emerald-500/10 px-3 py-2 text-xs text-[var(--rl-ink)]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] px-3 py-2 text-xs text-[var(--rl-ink)]">
             <span>
               已备份 {backupResult.file_count} 个课件/笔记/日程文件（{(backupResult.size_bytes / 1024 / 1024).toFixed(2)} MB）：
               <span className="ml-1 font-mono-tech text-[11px]">{backupResult.path}</span>

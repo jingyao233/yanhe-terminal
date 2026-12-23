@@ -172,6 +172,8 @@ async def yanhe_fetch_and_run(req: YanheFetchRunRequest) -> dict[str, Any]:
             raise HTTPException(status_code=401, detail="延河课堂登录凭证已过期或无权限，请前往「系统设置」更新 Token") from exc
     label = normalize_session_label(label, fallback=f"课次_{sid}")
     sess_paths = ctx.store.session_paths(req.semester, course_name, label)
+    if task_guard.is_channel_active("pipeline"):
+        raise HTTPException(status_code=409, detail="当前已有转写任务正在运行，请等待完成或先终止")
     cancel_ev = task_guard.begin("single", sess_paths.root)
     loop = asyncio.get_running_loop()
 
@@ -307,9 +309,10 @@ def api_task_status() -> dict[str, Any]:
 
 
 @router.post("/api/task/cancel")
-async def api_task_cancel() -> dict[str, Any]:
-    snap = task_guard.cancel()
-    if _batch_ctrl.active:
+async def api_task_cancel(body: dict[str, Any] | None = None) -> dict[str, Any]:
+    channel = str((body or {}).get("channel") or "").strip() or None
+    snap = task_guard.cancel(channel=channel)
+    if (channel is None or channel == "pipeline") and _batch_ctrl.active:
         _batch_ctrl.cancel()
     await broadcast_progress({"stage": "cancelling", "percent": 0.0, "message": "正在终止当前任务..."})
     return snap
@@ -337,7 +340,7 @@ async def api_batch_resume() -> dict[str, Any]:
 @router.post("/api/batch/cancel")
 async def api_batch_cancel() -> dict[str, Any]:
     snap = _batch_ctrl.cancel()
-    task_guard.cancel()
+    task_guard.cancel(channel="pipeline")
     await broadcast_progress({"stage": "batch_cancelling", "percent": 0.0, "message": "正在中止批量队列..."})
     return snap
 
@@ -351,8 +354,8 @@ async def yanhe_batch_run(req: YanheBatchRunRequest) -> dict[str, Any]:
     if not tok:
         raise HTTPException(status_code=400, detail="请先配置延河课堂登录凭证")
     ctx.secret_store.set_yanhe_token(tok)
-    if _batch_ctrl.active:
-        raise HTTPException(status_code=409, detail="已有批量队列正在运行，请先等待完成或取消当前队列")
+    if _batch_ctrl.active or task_guard.is_channel_active("pipeline"):
+        raise HTTPException(status_code=409, detail="已有转写任务或批量队列正在运行，请先等待完成或取消当前任务")
     loop = asyncio.get_running_loop()
     _batch_ctrl.start(loop)
     cancel_ev = task_guard.begin("batch")
@@ -450,7 +453,7 @@ async def yanhe_batch_run(req: YanheBatchRunRequest) -> dict[str, Any]:
                             }
                         )
                         _batch_ctrl.cancel()
-                        task_guard.cancel()
+                        task_guard.cancel(channel="pipeline")
                         break
                 label = normalize_session_label(label, fallback=f"课次_{sid}")
                 base_pct = ((idx - 1) / max(1, total)) * 100.0
@@ -692,6 +695,8 @@ async def run_local_pipeline(req: RunDemoRequest) -> dict[str, Any]:
     raw_video = Path(req.video_path)
     normalized_label = normalize_session_label(req.session_label, fallback=raw_video.stem or "本地课次")
     sess_paths = ctx.store.session_paths(req.semester, req.course_name, normalized_label)
+    if task_guard.is_channel_active("pipeline"):
+        raise HTTPException(status_code=409, detail="当前已有转写任务正在运行，请等待完成或先终止")
     cancel_ev = task_guard.begin("local", sess_paths.root)
     loop = asyncio.get_running_loop()
 
@@ -727,6 +732,10 @@ async def run_local_pipeline(req: RunDemoRequest) -> dict[str, Any]:
         _write_session_status_meta(sess_paths, status="interrupted", course_name=req.course_name, time_slot=normalized_label)
         await broadcast_progress({"stage": "cancelled", "percent": 0.0, "message": f"已终止「{normalized_label}」，当前进度已保留，可在档案库继续处理"})
         return {"status": "cancelled", "session_dir": str(sess_paths.root)}
+    except Exception as exc:
+        _write_session_status_meta(sess_paths, status="interrupted", course_name=req.course_name, time_slot=normalized_label)
+        await broadcast_progress({"stage": "error", "percent": 0.0, "message": f"本地视频处理失败：{exc}"})
+        raise HTTPException(status_code=500, detail=f"本地视频处理失败：{exc}") from exc
     finally:
         task_guard.finish(sess_paths.root)
 
@@ -764,6 +773,8 @@ async def resume_session_pipeline(body: dict[str, Any]) -> dict[str, Any]:
     ).strip()
 
     cfg = ctx.config_mgr.load_global()
+    if task_guard.is_channel_active("pipeline"):
+        raise HTTPException(status_code=409, detail="当前已有转写任务正在运行，请等待完成或先终止")
     cancel_ev = task_guard.begin("resume", target)
     loop = asyncio.get_running_loop()
 
@@ -788,6 +799,7 @@ async def resume_session_pipeline(body: dict[str, Any]) -> dict[str, Any]:
             transcribe_asr = True
             ai_proofread = True
             generate_notes = True
+            removed_cache: list[str] = []
             if force_run:
                 # 强制识别时清理旧的断点缓存，确保完整重抽重听
                 for old_f in (
@@ -795,11 +807,18 @@ async def resume_session_pipeline(body: dict[str, Any]) -> dict[str, Any]:
                     sess_paths.cache / "slides_ckpt.json",
                     sess_paths.transcript / "asr_raw.json",
                     sess_paths.transcript / "transcript_cleaned.json",
+                    sess_paths.transcript / "asr_dropped.json",
                 ):
                     try:
-                        old_f.unlink(missing_ok=True)
-                    except Exception:
-                        pass
+                        if old_f.exists():
+                            old_f.unlink(missing_ok=True)
+                            removed_cache.append(old_f.name)
+                    except Exception as exc:
+                        print(f"[resume] failed to remove {old_f}: {exc}", flush=True)
+            print(
+                f"[resume] target={target.name} mode={mode} force_run={force_run} removed_cache={removed_cache}",
+                flush=True,
+            )
             if not video_file:
                 if not saved_sid:
                     raise HTTPException(status_code=400, detail="该课次未保留原视频且无延河课次编号，请从总览页重新导入视频")

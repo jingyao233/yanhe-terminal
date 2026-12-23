@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { Settings } from "lucide-react";
 import { RhineHeaderTelemetry } from "./RhineDecorations";
 import type { ThemeMode } from "../App";
@@ -36,10 +37,12 @@ interface SettingsViewProps {
   desktopNotify: boolean;
   setDesktopNotify: (v: boolean) => void;
   appUpdate: AppUpdateState;
-  onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
+  onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<boolean | void>;
   onApplyAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
   onRestartAppUpdate: () => Promise<void>;
   onReplayOnboarding?: () => void;
+  initialTab?: SettingsTabId;
+  tabJumpSeq?: number;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -72,10 +75,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onApplyAppUpdate,
   onRestartAppUpdate,
   onReplayOnboarding,
+  initialTab,
+  tabJumpSeq,
 }) => {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>("credentials");
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab || "credentials");
   const [updateMirror, setUpdateMirror] = useState<string>("");
   const [updateConfigSaved, setUpdateConfigSaved] = useState(false);
+
+  useEffect(() => {
+    if (initialTab && tabJumpSeq) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, tabJumpSeq]);
 
   useEffect(() => {
     const cfgMirror = config?.update?.mirror_prefix;
@@ -118,7 +129,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rl-line)] pb-3.5">
         <div>
           <div className="flex items-center gap-3 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            <span>06 // CONFIG</span>
+            <span>07 // CONFIG</span>
             <RhineHeaderTelemetry label="CONFIG // SYNCED" />
           </div>
           <h2 className="mt-0.5 text-xl font-bold text-[var(--rl-ink)]">系统设置与统一模型中心</h2>
@@ -132,12 +143,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setActiveTab(t.id)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  className={`relative z-10 flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold transition-colors ${
                     active
-                      ? "bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                      ? "text-[var(--rl-signal-ink)]"
                       : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
                   }`}
                 >
+                  {active && (
+                    <motion.span
+                      layoutId="settings-tab-pill"
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      className="absolute inset-0 -z-10 bg-[var(--rl-signal)]"
+                    />
+                  )}
                   <span className="font-mono-tech text-[10px] opacity-75">{t.code}</span>
                   <span>{t.label}</span>
                   {t.alert && (
@@ -155,63 +173,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       </div>
 
-      {activeTab === "credentials" && (
-        <SettingsCredentialsTab
-          engineUrl={engineUrl}
-          config={config}
-          saveConfigPatch={saveConfigPatch}
-          yanheToken={yanheToken}
-          setYanheToken={setYanheToken}
-          hasSavedToken={hasSavedToken}
-          onSaveToken={onSaveToken}
-          llmApiKey={llmApiKey}
-          setLlmApiKey={setLlmApiKey}
-          modelKeyMasked={modelKeyMasked}
-          onSaveModelKey={onSaveModelKey}
-          asrApiKey={asrApiKey}
-          setAsrApiKey={setAsrApiKey}
-          asrKeyMasked={asrKeyMasked}
-          onSaveAsrKey={onSaveAsrKey}
-        />
-      )}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={activeTab}
+          initial={motionDecor ? { opacity: 0, y: 5 } : false}
+          animate={{ opacity: 1, y: 0 }}
+          exit={motionDecor ? { opacity: 0, y: -3 } : undefined}
+          transition={{ duration: motionDecor ? 0.16 : 0, ease: [0.22, 1, 0.36, 1] }}
+        >
+          {activeTab === "credentials" && (
+            <SettingsCredentialsTab
+              engineUrl={engineUrl}
+              config={config}
+              saveConfigPatch={saveConfigPatch}
+              yanheToken={yanheToken}
+              setYanheToken={setYanheToken}
+              hasSavedToken={hasSavedToken}
+              onSaveToken={onSaveToken}
+              llmApiKey={llmApiKey}
+              setLlmApiKey={setLlmApiKey}
+              modelKeyMasked={modelKeyMasked}
+              onSaveModelKey={onSaveModelKey}
+              asrApiKey={asrApiKey}
+              setAsrApiKey={setAsrApiKey}
+              asrKeyMasked={asrKeyMasked}
+              onSaveAsrKey={onSaveAsrKey}
+            />
+          )}
 
-      {activeTab === "hardware" && (
-        <SettingsHardwareTab
-          engineUrl={engineUrl}
-          config={config}
-          saveConfigPatch={saveConfigPatch}
-          updateMirror={updateMirror}
-        />
-      )}
+          {activeTab === "hardware" && (
+            <SettingsHardwareTab
+              engineUrl={engineUrl}
+              config={config}
+              saveConfigPatch={saveConfigPatch}
+              updateMirror={updateMirror}
+            />
+          )}
 
-      {activeTab === "appearance" && (
-        <SettingsAppearanceTab
-          engineUrl={engineUrl}
-          tokenStatus={tokenStatus}
-          downloadRoot={downloadRoot}
-          onChangeDownloadRoot={onChangeDownloadRoot}
-          theme={theme}
-          setTheme={setTheme}
-          motionDecor={motionDecor}
-          setMotionDecor={setMotionDecor}
-          desktopNotify={desktopNotify}
-          setDesktopNotify={setDesktopNotify}
-          onReplayOnboarding={onReplayOnboarding}
-        />
-      )}
+          {activeTab === "appearance" && (
+            <SettingsAppearanceTab
+              engineUrl={engineUrl}
+              tokenStatus={tokenStatus}
+              downloadRoot={downloadRoot}
+              onChangeDownloadRoot={onChangeDownloadRoot}
+              theme={theme}
+              setTheme={setTheme}
+              motionDecor={motionDecor}
+              setMotionDecor={setMotionDecor}
+              desktopNotify={desktopNotify}
+              setDesktopNotify={setDesktopNotify}
+              onReplayOnboarding={onReplayOnboarding}
+            />
+          )}
 
-      {activeTab === "update" && (
-        <SettingsUpdateTab
-          appUpdate={appUpdate}
-          updateMirror={updateMirror}
-          setUpdateMirror={setUpdateMirror}
-          updateConfigSaved={updateConfigSaved}
-          onSaveUpdateConfig={handleSaveUpdateConfig}
-          onCheckAppUpdate={onCheckAppUpdate}
-          onApplyAppUpdate={onApplyAppUpdate}
-          onRestartAppUpdate={onRestartAppUpdate}
-        />
-      )}
+          {activeTab === "update" && (
+            <SettingsUpdateTab
+              appUpdate={appUpdate}
+              updateMirror={updateMirror}
+              setUpdateMirror={setUpdateMirror}
+              updateConfigSaved={updateConfigSaved}
+              onSaveUpdateConfig={handleSaveUpdateConfig}
+              onCheckAppUpdate={onCheckAppUpdate}
+              onApplyAppUpdate={onApplyAppUpdate}
+              onRestartAppUpdate={onRestartAppUpdate}
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 };

@@ -100,7 +100,7 @@ export const AskAiPanel: React.FC<AskAiPanelProps> = ({
   };
 
   return (
-    <RhinePanelFrame className="flex h-[66vh] flex-col p-4">
+    <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
       {renderHeader(
         <div className="flex items-center gap-1.5">
           <TechTooltip termKey="ai_context_ask" indicator>

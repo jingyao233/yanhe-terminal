@@ -160,3 +160,62 @@ test("downloadFileWithMirrors rejects sha512 mismatch and cleans .part file", as
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("downloadFileWithMirrors rejects mirror ignoring Range on multi-chunk and fails over cleanly", async () => {
+  const payload = crypto.randomBytes(5 * 1024 * 1024);
+  const expectedSha512 = crypto.createHash("sha512").update(payload).digest("base64");
+
+  // Mirror 1: claims Range support in probe, but returns 200 full body on chunk requests
+  const badRange = await startMockServer((req, res) => {
+    const rangeHeader = req.headers.range || "";
+    if (rangeHeader === "bytes=0-0") {
+      res.writeHead(206, {
+        "Content-Range": `bytes 0-0/${payload.length}`,
+        "Accept-Ranges": "bytes",
+        "Content-Length": "1",
+      });
+      res.end(payload.subarray(0, 1));
+      return;
+    }
+    res.writeHead(200, { "Content-Length": String(payload.length) });
+    res.end(payload);
+  });
+
+  // Mirror 2: proper 206 Range server
+  const goodRange = await startMockServer((req, res) => {
+    const rangeHeader = req.headers.range || "";
+    const match = rangeHeader.match(/bytes=(\d+)-(\d*)/);
+    const start = match ? Number(match[1]) : 0;
+    const end = match && match[2] ? Number(match[2]) : payload.length - 1;
+    const slice = payload.subarray(start, end + 1);
+    res.writeHead(206, {
+      "Content-Range": `bytes ${start}-${end}/${payload.length}`,
+      "Accept-Ranges": "bytes",
+      "Content-Length": String(slice.length),
+    });
+    res.end(slice);
+  });
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "yanhe-dl-bad200-"));
+  const destPath = path.join(tmpDir, "ok.exe");
+  const switches = [];
+
+  try {
+    await downloadFileWithMirrors({
+      rawUrl: "ok.exe",
+      destPath,
+      mirrors: [badRange.baseUrl, goodRange.baseUrl],
+      expectedSha512,
+      expectedSize: payload.length,
+      concurrency: 4,
+      fetchImpl: (url, init) => globalThis.fetch(url, init),
+      onMirrorSwitch: (info) => switches.push(info),
+    });
+    assert.equal(Buffer.compare(fs.readFileSync(destPath), payload), 0);
+    assert.ok(switches.some((s) => s.reason.includes("忽略分片请求")));
+  } finally {
+    badRange.server.close();
+    goodRange.server.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

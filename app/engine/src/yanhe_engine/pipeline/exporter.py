@@ -157,21 +157,207 @@ def _apply_docx_fonts(style_or_run: Any, *, font_name: str = "Microsoft YaHei", 
     rfonts.set(qn("w:cs"), font_name)
 
 
-def _add_formatted_runs(para: Any, text: str, *, base_size: float = 10.5, font_name: str = "Microsoft YaHei") -> None:
-    """Render **bold** and `code` inline segments cleanly with locked Word fonts."""
-    parts = re.split(r"(\*\*[^*]+\*\*|`[^`]+`)", text)
+_LATEX_SYMBOLS: dict[str, str] = {
+    r"\Rightarrow": "⇒",
+    r"\Leftarrow": "⇐",
+    r"\Leftrightarrow": "⇔",
+    r"\rightarrow": "→",
+    r"\leftarrow": "←",
+    r"\leftrightarrow": "↔",
+    r"\to": "→",
+    r"\mapsto": "↦",
+    r"\leq": "≤",
+    r"\le": "≤",
+    r"\geq": "≥",
+    r"\ge": "≥",
+    r"\neq": "≠",
+    r"\ne": "≠",
+    r"\approx": "≈",
+    r"\equiv": "≡",
+    r"\sim": "∼",
+    r"\propto": "∝",
+    r"\times": "×",
+    r"\cdot": "·",
+    r"\div": "÷",
+    r"\pm": "±",
+    r"\mp": "∓",
+    r"\infty": "∞",
+    r"\partial": "∂",
+    r"\nabla": "∇",
+    r"\sum": "∑",
+    r"\prod": "∏",
+    r"\int": "∫",
+    r"\oint": "∮",
+    r"\notin": "∉",
+    r"\in": "∈",
+    r"\subseteq": "⊆",
+    r"\subset": "⊂",
+    r"\supseteq": "⊇",
+    r"\supset": "⊃",
+    r"\cup": "∪",
+    r"\cap": "∩",
+    r"\emptyset": "∅",
+    r"\forall": "∀",
+    r"\exists": "∃",
+    r"\neg": "¬",
+    r"\land": "∧",
+    r"\lor": "∨",
+    r"\mid": "|",
+    r"\dots": "…",
+    r"\cdots": "⋯",
+    r"\ldots": "…",
+    r"\alpha": "α",
+    r"\beta": "β",
+    r"\gamma": "γ",
+    r"\delta": "δ",
+    r"\epsilon": "ε",
+    r"\varepsilon": "ε",
+    r"\zeta": "ζ",
+    r"\eta": "η",
+    r"\theta": "θ",
+    r"\iota": "ι",
+    r"\kappa": "κ",
+    r"\lambda": "λ",
+    r"\mu": "μ",
+    r"\nu": "ν",
+    r"\xi": "ξ",
+    r"\pi": "π",
+    r"\rho": "ρ",
+    r"\sigma": "σ",
+    r"\tau": "τ",
+    r"\phi": "φ",
+    r"\varphi": "φ",
+    r"\chi": "χ",
+    r"\psi": "ψ",
+    r"\omega": "ω",
+    r"\Gamma": "Γ",
+    r"\Delta": "Δ",
+    r"\Theta": "Θ",
+    r"\Lambda": "Λ",
+    r"\Sigma": "Σ",
+    r"\Phi": "Φ",
+    r"\Omega": "Ω",
+}
+
+
+def _latex_to_readable_tokens(expr: str) -> list[tuple[str, str]]:
+    """Convert a LaTeX math string into (text, style) tokens where style is 'normal' | 'sup' | 'sub'."""
+    s = (expr or "").strip()
+    if not s:
+        return []
+    # Expand common structural commands
+    for _ in range(3):
+        s = re.sub(
+            r"\\(?:d|t)?frac\{([^{}]+)\}\{([^{}]+)\}",
+            lambda m: f"{m.group(1).strip()}/{m.group(2).strip()}"
+            if len(m.group(1).strip()) <= 4 and len(m.group(2).strip()) <= 4
+            else f"({m.group(1).strip()})/({m.group(2).strip()})",
+            s,
+        )
+        s = re.sub(r"\\sqrt\{([^{}]+)\}", r"√(\1)", s)
+        s = re.sub(r"\\(?:text|mathrm|mathbf|mathit|mathbb|mathcal|boldsymbol|hat|bar|tilde|vec)\{([^{}]+)\}", r"\1", s)
+    s = re.sub(r"\\(?:left|right|big|Big|quad|qquad|,|;|!)\b", "", s)
+    s = s.replace(r"\{", "{").replace(r"\}", "}")
+    # Longest command names first so \leq matches before \le
+    for cmd in sorted(_LATEX_SYMBOLS, key=len, reverse=True):
+        s = re.sub(re.escape(cmd) + r"(?![A-Za-z])", _LATEX_SYMBOLS[cmd], s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+
+    tokens: list[tuple[str, str]] = []
+    i = 0
+    buf: list[str] = []
+    while i < len(s):
+        ch = s[i]
+        if ch in ("^", "_") and i + 1 < len(s):
+            if buf:
+                tokens.append(("".join(buf), "normal"))
+                buf = []
+            style = "sup" if ch == "^" else "sub"
+            if s[i + 1] == "{":
+                end = s.find("}", i + 2)
+                if end != -1:
+                    tokens.append((s[i + 2 : end], style))
+                    i = end + 1
+                    continue
+            tokens.append((s[i + 1], style))
+            i += 2
+            continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        tokens.append(("".join(buf), "normal"))
+    return tokens
+
+
+def _append_math_runs(para: Any, latex_expr: str, *, base_size: float = 10.5, font_name: str = "Microsoft YaHei") -> None:
+    for txt, style in _latex_to_readable_tokens(latex_expr):
+        if not txt:
+            continue
+        run = para.add_run(txt)
+        _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=False)
+        run.font.italic = True
+        if style == "sup":
+            run.font.superscript = True
+        elif style == "sub":
+            run.font.subscript = True
+
+
+def _add_formatted_runs(
+    para: Any,
+    text: str,
+    *,
+    base_size: float = 10.5,
+    font_name: str = "Microsoft YaHei",
+    force_bold: bool = False,
+    color_rgb: Any = None,
+) -> None:
+    """Render **bold**, ==highlight==, `code`, and inline/display LaTeX cleanly with locked Word fonts."""
+    from docx.shared import RGBColor
+
+    # Protect escaped \* inside prose/bold like **A\* 算法**
+    safe_text = (text or "").replace("\\*", "\x00AST\x00")
+    parts = re.split(
+        r"(\$\$[\s\S]+?\$\$|\$[^$\n]+\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\)|\*\*[^*\n]+\*\*|==[^=\n]+==|`[^`\n]+`)",
+        safe_text,
+    )
     for part in parts:
         if not part:
             continue
-        if part.startswith("**") and part.endswith("**") and len(part) > 4:
-            run = para.add_run(part[2:-2])
-            _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=True)
+        if (part.startswith("$$") and part.endswith("$$") and len(part) > 4) or (
+            part.startswith("\\[") and part.endswith("\\]") and len(part) > 4
+        ):
+            _append_math_runs(para, part[2:-2].replace("\x00AST\x00", "*"), base_size=base_size, font_name=font_name)
+        elif (part.startswith("$") and part.endswith("$") and len(part) > 2) or (
+            part.startswith("\\(") and part.endswith("\\)") and len(part) > 4
+        ):
+            inner = part[1:-1] if part.startswith("$") else part[2:-2]
+            _append_math_runs(para, inner.replace("\x00AST\x00", "*"), base_size=base_size, font_name=font_name)
+        elif part.startswith("**") and part.endswith("**") and len(part) > 4:
+            inner = part[2:-2].replace("\x00AST\x00", "*")
+            if "$" in inner or "\\(" in inner:
+                _add_formatted_runs(para, inner, base_size=base_size, font_name=font_name, force_bold=True, color_rgb=color_rgb)
+            else:
+                run = para.add_run(inner)
+                _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=True)
+                if color_rgb is not None:
+                    run.font.color.rgb = color_rgb
+        elif part.startswith("==") and part.endswith("==") and len(part) > 4:
+            inner = part[2:-2].replace("\x00AST\x00", "*")
+            hl_color = RGBColor(0x0F, 0x4C, 0x81)
+            if "$" in inner or "\\(" in inner:
+                _add_formatted_runs(para, inner, base_size=base_size, font_name=font_name, force_bold=True, color_rgb=hl_color)
+            else:
+                run = para.add_run(inner)
+                _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=True)
+                run.font.color.rgb = hl_color
         elif part.startswith("`") and part.endswith("`") and len(part) > 2:
-            run = para.add_run(part[1:-1])
-            _apply_docx_fonts(run, font_name=font_name, size_pt=max(9.0, base_size - 0.5), bold=False)
+            run = para.add_run(part[1:-1].replace("\x00AST\x00", "*"))
+            _apply_docx_fonts(run, font_name=font_name, size_pt=max(9.0, base_size - 0.5), bold=force_bold)
         else:
-            run = para.add_run(part)
-            _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=False)
+            run = para.add_run(part.replace("\x00AST\x00", "*"))
+            _apply_docx_fonts(run, font_name=font_name, size_pt=base_size, bold=force_bold)
+            if color_rgb is not None:
+                run.font.color.rgb = color_rgb
 
 
 def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
@@ -179,7 +365,7 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
     from docx.shared import Pt, RGBColor
 
     if not notes_md_path.exists():
-        raise RuntimeError("当前课次暂无 notes.md 可导出")
+        raise RuntimeError(f"待导出的 Markdown 文件不存在: {notes_md_path.name}")
     doc = Document()
 
     normal_style = doc.styles["Normal"]
@@ -228,7 +414,7 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
                 in_fence = True
                 fence_lang = s[3:].strip().lower()
             else:
-                if fence_lang in {"mermaid", "echarts", "interactive", "3d"}:
+                if fence_lang in {"mermaid", "echarts", "interactive", "3d", "threejs", "h5"}:
                     p = doc.add_paragraph()
                     run = p.add_run(f"[可视化图表 ({fence_lang}) 请在软件内交互查看]")
                     _apply_docx_fonts(run, font_name="Microsoft YaHei", size_pt=9.5, bold=False)
@@ -236,7 +422,7 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
                 fence_lang = ""
             continue
         if in_fence:
-            if fence_lang not in {"mermaid", "echarts", "interactive", "3d"}:
+            if fence_lang not in {"mermaid", "echarts", "interactive", "3d", "threejs", "h5"}:
                 p = doc.add_paragraph()
                 run = p.add_run(raw_line)
                 _apply_docx_fonts(run, font_name="Microsoft YaHei", size_pt=9.5, bold=False)
@@ -279,6 +465,14 @@ def export_notes_docx(notes_md_path: Path, out_docx: Path) -> Path:
             p = doc.add_paragraph()
             clean_q = re.sub(r"^>\s*(?:\[![A-Z]+\]\s*)?", "", s)
             _add_formatted_runs(p, clean_q, base_size=10.0)
+        elif (s.startswith("$$") and s.endswith("$$") and len(s) > 4) or (
+            s.startswith("\\[") and s.endswith("\\]") and len(s) > 4
+        ):
+            from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+            p = doc.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            _append_math_runs(p, s[2:-2], base_size=10.5)
         else:
             p = doc.add_paragraph()
             _add_formatted_runs(p, s, base_size=10.5)

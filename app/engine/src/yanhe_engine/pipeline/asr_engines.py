@@ -227,12 +227,15 @@ def transcribe_cloud_openai_audio(
     hotwords: list[str],
     emit: Callable[..., None],
     overlap_sec: int = 15,
+    cancel_event: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Transcribe audio via OpenAI-compatible /audio/transcriptions with concurrent chunk upload."""
     import threading
     from concurrent.futures import ThreadPoolExecutor, as_completed
     from openai import OpenAI
+    from yanhe_engine.kernel.cancel import check_cancelled
 
+    check_cancelled(cancel_event)
     chunks = split_audio_for_cloud(wav_path, chunk_sec=720, overlap_sec=overlap_sec)
     if not chunks:
         raise RuntimeError("音频切片失败")
@@ -246,6 +249,7 @@ def transcribe_cloud_openai_audio(
 
     def _run_chunk(idx: int, chunk_path: Path, offset_sec: float, chunk_dur: float) -> None:
         nonlocal done_cnt
+        check_cancelled(cancel_event)
         client = OpenAI(api_key=api_key, base_url=base)
         with chunk_path.open("rb") as fh:
             resp = client.audio.transcriptions.create(
@@ -278,6 +282,7 @@ def transcribe_cloud_openai_audio(
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futs = [pool.submit(_run_chunk, idx, cp, off, dur) for idx, (cp, off, dur) in enumerate(chunks)]
         for fut in as_completed(futs):
+            check_cancelled(cancel_event)
             fut.result()
 
     chunk_results = [results_map[i] for i in range(total_chunks)]
@@ -367,10 +372,13 @@ def transcribe_local_sensevoice(
     wav_path: Path,
     models_dir: Path,
     emit: Callable[..., None],
+    cancel_event: Any | None = None,
 ) -> list[dict[str, Any]]:
     """Run local FunASR SenseVoice-Small when funasr is installed, returning timestamped segments."""
-    from funasr import AutoModel  # type: ignore
+    from yanhe_engine.kernel.cancel import check_cancelled
 
+    check_cancelled(cancel_event)
+    from funasr import AutoModel  # type: ignore
     emit("asr", 82.0, "正在加载本地 FunASR SenseVoice-Small 中文高精度模型...")
     model = AutoModel(
         model="iic/SenseVoiceSmall",
@@ -379,7 +387,9 @@ def transcribe_local_sensevoice(
         hub="ms",
         disable_update=True,
     )
+    check_cancelled(cancel_event)
     res = model.generate(input=str(wav_path), cache={}, language="zh", use_itn=True, batch_size_s=60)
+    check_cancelled(cancel_event)
     return _parse_funasr_result(res, wav_path)
 
 

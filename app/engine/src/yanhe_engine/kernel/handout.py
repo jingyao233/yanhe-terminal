@@ -13,7 +13,27 @@ from yanhe_engine.kernel.jsonio import load_json_or
 from yanhe_engine.kernel.storage import build_export_stem
 
 
-def _overlay_slide_annotation(base_img: Image.Image, data_url: str) -> Image.Image:
+def _darken_pale_annotation(ann: Image.Image) -> Image.Image:
+    """Darken very bright opaque strokes (white/pale yellow) so they stay readable on white paper."""
+    px = ann.load()
+    w, h = ann.size
+    for y in range(h):
+        for x in range(w):
+            r, g, b, a = px[x, y]
+            if a < 24:
+                continue
+            luma = 0.299 * r + 0.587 * g + 0.114 * b
+            if luma >= 210:
+                px[x, y] = (int(r * 0.45), int(g * 0.45), int(b * 0.45), a)
+    return ann
+
+
+def _overlay_slide_annotation(
+    base_img: Image.Image,
+    data_url: str,
+    *,
+    was_inverted: bool = False,
+) -> Image.Image:
     """将 base64 PNG 批注图层等比叠合到幻灯片上（单条容错）。"""
     if not data_url or "," not in data_url:
         return base_img
@@ -24,10 +44,39 @@ def _overlay_slide_annotation(base_img: Image.Image, data_url: str) -> Image.Ima
             ann = ann_raw.convert("RGBA")
             if ann.size != base_img.size:
                 ann = ann.resize(base_img.size, Image.Resampling.LANCZOS)
+            if was_inverted:
+                ann = _darken_pale_annotation(ann)
             composited = Image.alpha_composite(base_img.convert("RGBA"), ann)
             return composited.convert("RGB")
     except Exception:
         return base_img
+
+
+def _ordered_slide_files(slides_dir: Path) -> list[Path]:
+    """Order slides by slides_index.json when available; fall back to filename sort."""
+    by_name = {p.name: p for p in slides_dir.glob("slide_*.png") if p.is_file()}
+    ordered: list[Path] = []
+    seen: set[str] = set()
+    idx_file = slides_dir / "slides_index.json"
+    if idx_file.exists():
+        data = load_json_or(idx_file, {})
+        items = data.get("slides", []) if isinstance(data, dict) else []
+        if isinstance(items, list):
+            for entry in items:
+                if not isinstance(entry, dict):
+                    continue
+                img_name = str(entry.get("image") or entry.get("filename") or "").strip()
+                if not img_name:
+                    sid = str(entry.get("slide_id") or "").strip()
+                    if sid:
+                        img_name = f"{sid}.png"
+                if img_name and img_name in by_name and img_name not in seen:
+                    ordered.append(by_name[img_name])
+                    seen.add(img_name)
+    for name in sorted(by_name.keys()):
+        if name not in seen:
+            ordered.append(by_name[name])
+    return ordered
 
 
 def generate_handout_pdf(
@@ -37,10 +86,7 @@ def generate_handout_pdf(
 ) -> Path:
     """Arrange slide PNGs onto A4 landscape/portrait grid pages and export a PDF handout."""
     slides_dir = session_dir / "slides"
-    slide_files = sorted(
-        [p for p in slides_dir.glob("slide_*.png") if p.is_file()],
-        key=lambda p: p.name,
-    )
+    slide_files = _ordered_slide_files(slides_dir)
     if not slide_files:
         raise FileNotFoundError("当前课次暂无可用于排版导出的幻灯片图片")
 
@@ -65,15 +111,17 @@ def generate_handout_pdf(
         for idx, img_path in enumerate(batch):
             with Image.open(img_path) as raw:
                 im = raw.convert("RGB")
+                was_inverted = False
                 if invert_ink:
-                    # Invert only dark-background slides (mean luma < 110) or always invert when requested
+                    # Invert only dark-background slides (mean luma < 135)
                     gray = im.convert("L")
                     mean_luma = ImageStat.Stat(gray).mean[0]
                     if mean_luma < 135:
                         im = ImageOps.invert(im)
+                        was_inverted = True
                 ann_url = annotations.get(img_path.stem)
                 if isinstance(ann_url, str) and ann_url:
-                    im = _overlay_slide_annotation(im, ann_url)
+                    im = _overlay_slide_annotation(im, ann_url, was_inverted=was_inverted)
                 im.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
                 r_idx = idx // cols
                 c_idx = idx % cols

@@ -386,11 +386,11 @@ class LocalStore:
                         for f in media_dir.iterdir():
                             if not f.is_file():
                                 continue
-                            if f.name in {"audio.aac", "session_meta.json"} or f.suffix in {".m4a", ".part", ".tmp"}:
+                            if f.name == "audio.aac" or f.suffix in {".m4a", ".part", ".tmp"}:
                                 targets.append((f, "media_residual", f.stat().st_size))
                     cache_dir = sess_dir / "cache"
                     if cache_dir.is_dir():
-                        for name in ("audio_16k.wav", "slides_ckpt.json"):
+                        for name in ("audio_16k.wav",):
                             p = cache_dir / name
                             if p.is_file():
                                 targets.append((p, "session_cache", p.stat().st_size))

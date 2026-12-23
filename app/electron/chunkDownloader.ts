@@ -28,6 +28,7 @@ export interface ChunkDownloadOptions {
   stallTimeoutMs?: number;
   minSpeedBytesPerSec?: number;
   userAgent?: string;
+  fetchImpl?: typeof fetch;
   onProgress?: (info: DownloadProgressInfo) => void;
   onMirrorSwitch?: (info: { mirror: string; reason: string }) => void;
 }
@@ -83,12 +84,13 @@ export function parseTotalSizeFromHeaders(status: number, headers: Headers): { t
 async function probeMirror(
   url: string,
   userAgent: string,
-  timeoutMs: number
+  timeoutMs: number,
+  fetchImpl: typeof fetch
 ): Promise<{ totalBytes: number; supportsRange: boolean }> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const resp = await fetch(url, {
+    const resp = await fetchImpl(url, {
       method: "GET",
       headers: {
         Range: "bytes=0-0",
@@ -118,8 +120,15 @@ async function probeMirror(
 export async function verifyFileHash(
   filePath: string,
   expectedSha512?: string,
-  expectedSha256?: string
+  expectedSha256?: string,
+  expectedSize?: number
 ): Promise<void> {
+  if (expectedSize && expectedSize > 0) {
+    const actualSize = fs.statSync(filePath).size;
+    if (actualSize !== expectedSize) {
+      throw new Error(`安装包大小不完整（已收 ${actualSize} / 应有 ${expectedSize} 字节）`);
+    }
+  }
   if (!expectedSha512 && !expectedSha256) return;
   const hash512 = expectedSha512 ? crypto.createHash("sha512") : null;
   const hash256 = expectedSha256 ? crypto.createHash("sha256") : null;
@@ -161,6 +170,7 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
     stallTimeoutMs = 8000,
     minSpeedBytesPerSec = 80 * 1024,
     userAgent = "yanhe-terminal-downloader",
+    fetchImpl = globalThis.fetch,
     onProgress,
     onMirrorSwitch,
   } = options;
@@ -179,7 +189,7 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
     onMirrorSwitch?.({ mirror: mirrorLabel, reason: "正在连接线路并测速" });
 
     try {
-      const probed = await probeMirror(targetUrl, userAgent, 7000);
+      const probed = await probeMirror(targetUrl, userAgent, 7000, fetchImpl);
       if (probed.totalBytes > 0) {
         totalBytes = probed.totalBytes;
       }
@@ -244,10 +254,14 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
           mirror: mirrorLabel,
         });
 
-        if (now - lastByteAt > stallTimeoutMs) {
-          mirrorReason = `${mirrorLabel} 超过 ${Math.round(stallTimeoutMs / 1000)} 秒无响应`;
+        const remainingChunks = (chunks || []).filter((c) => c.offset <= c.end).length;
+        const nearFinish = pct >= 95 || remainingChunks <= 1;
+        const effectiveStallMs = nearFinish ? Math.max(stallTimeoutMs * 2, 16000) : stallTimeoutMs;
+
+        if (now - lastByteAt > effectiveStallMs) {
+          mirrorReason = `${mirrorLabel} 超过 ${Math.round(effectiveStallMs / 1000)} 秒无响应`;
           mirrorAbort.abort(new MirrorSwitchError(mirrorReason));
-        } else if (now - startedAt > 7000 && speed < minSpeedBytesPerSec) {
+        } else if (!nearFinish && now - startedAt > 7000 && speed < minSpeedBytesPerSec) {
           mirrorReason = `${mirrorLabel} 速度过慢 (${Math.round(speed / 1024)} KB/s)`;
           mirrorAbort.abort(new MirrorSwitchError(mirrorReason));
         }
@@ -265,7 +279,7 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
                 reqHeaders.Range = `bytes=${chunk.offset}-`;
               }
 
-              const resp = await fetch(targetUrl, {
+              const resp = await fetchImpl(targetUrl, {
                 headers: reqHeaders,
                 signal: mirrorAbort.signal,
               });
@@ -277,8 +291,8 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
               if (resp.status >= 400) {
                 throw new MirrorSwitchError(`${mirrorLabel} 返回 HTTP ${resp.status}`);
               }
-              if (chunk.offset > 0 && resp.status !== 206) {
-                throw new MirrorSwitchError(`${mirrorLabel} 不支持断点续传`);
+              if (reqHeaders.Range && resp.status !== 206 && (chunks!.length > 1 || chunk.offset > 0)) {
+                throw new MirrorSwitchError(`${mirrorLabel} 忽略分片请求，无法安全拼接`);
               }
               if (!resp.body) {
                 throw new MirrorSwitchError(`${mirrorLabel} 响应体为空`);
@@ -342,7 +356,7 @@ export async function downloadFileWithMirrors(options: ChunkDownloadOptions): Pr
   }
 
   try {
-    await verifyFileHash(partPath, expectedSha512, expectedSha256);
+    await verifyFileHash(partPath, expectedSha512, expectedSha256, totalBytes > 0 ? totalBytes : expectedSize);
   } catch (err) {
     try {
       fs.unlinkSync(partPath);

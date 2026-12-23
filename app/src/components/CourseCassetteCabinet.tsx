@@ -854,13 +854,13 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
               <div className="flex items-center gap-3 font-mono-tech text-[11px]">
                 {activeSession?.skipped_empty || activeSession?.meta?.skipped_empty ? (
                   <TechTooltip termKey="session_skip_empty">
-                    <span className="border border-amber-500/60 bg-amber-500/10 px-2 py-0.5 font-bold text-amber-500">
+                    <span className="border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-2 py-0.5 font-bold text-[var(--rl-warn)]">
                       ○ SKIP // 空课已拦截
                     </span>
                   </TechTooltip>
                 ) : activeSession?.interrupted || activeSession?.meta?.status === "interrupted" ? (
                   <TechTooltip termKey="session_pause_resume">
-                    <span className="border border-sky-500/60 bg-sky-500/10 px-2 py-0.5 font-bold text-sky-500">
+                    <span className="border border-[var(--rl-info-line)] bg-[var(--rl-info-soft)] px-2 py-0.5 font-bold text-[var(--rl-info)]">
                       ◐ PAUSE // 断点可续跑
                     </span>
                   </TechTooltip>
@@ -887,18 +887,24 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                   </button>
 
                   <button
-                    onClick={() =>
+                    onClick={() => {
+                      const isEmptySkipped = Boolean(
+                        activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                      );
+                      const isInterrupted = Boolean(
+                        activeSession.interrupted || activeSession.meta?.status === "interrupted"
+                      );
                       onResumeSession(
                         activeSession.path,
                         primaryTitle,
-                        activeSession.skipped_empty || activeSession.meta?.skipped_empty
+                        isEmptySkipped || !isInterrupted
                           ? { forceRun: true, mode: "full" }
                           : { mode: "full" }
-                      )
-                    }
+                      );
+                    }}
                     className={`text-xs font-light hover:underline ${
                       activeSession.skipped_empty || activeSession.meta?.skipped_empty
-                        ? "font-medium text-amber-500"
+                        ? "font-medium text-[var(--rl-warn)]"
                         : "text-[var(--rl-accent)]"
                     }`}
                   >
@@ -925,8 +931,8 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                     onClick={() => onDeleteSession(activeSession.path, primaryTitle)}
                     className={`text-xs font-light transition-colors ${
                       confirmDeleteKey === `session:${activeSession.path}`
-                        ? "font-normal text-red-500"
-                        : "text-[var(--rl-muted)] hover:text-red-500"
+                        ? "font-normal text-[var(--rl-danger)]"
+                        : "text-[var(--rl-muted)] hover:text-[var(--rl-danger)]"
                     }`}
                   >
                     {confirmDeleteKey === `session:${activeSession.path}` ? "确认删除?" : "删除此讲"}
@@ -961,8 +967,8 @@ export const CourseCassetteCabinet: React.FC<CourseCassetteCabinetProps> = ({
                     onClick={() => onDeleteCourse(activeCourse.path, activeCourse.course_name)}
                     className={`font-mono-tech text-[11px] font-light tracking-wider transition-colors ${
                       confirmDeleteKey === `course:${activeCourse.path}`
-                        ? "text-red-500"
-                        : "text-[var(--rl-muted)] opacity-60 hover:text-red-500 hover:opacity-100"
+                        ? "text-[var(--rl-danger)]"
+                        : "text-[var(--rl-muted)] opacity-60 hover:text-[var(--rl-danger)] hover:opacity-100"
                     }`}
                   >
                     {confirmDeleteKey === `course:${activeCourse.path}`

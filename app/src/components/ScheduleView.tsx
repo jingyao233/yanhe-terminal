@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   BookMarked,
   Check,
@@ -16,6 +17,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { RhineHeaderTelemetry, RhinePanelFrame, RhineSelect } from "./RhineDecorations";
+import { RhineEmptyState } from "./RhinePageStates";
 import { TechTooltip } from "./TechTooltip";
 import type { CoursePlanItem } from "../store/useStudioStore";
 
@@ -48,7 +50,7 @@ const KIND_META: Record<string, { label: string; badgeClass: string }> = {
   },
   exam: {
     label: "考试安排",
-    badgeClass: "border-red-400/70 bg-red-500/10 text-red-600",
+    badgeClass: "border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] text-[var(--rl-danger)]",
   },
   plan: {
     label: "学习计划",
@@ -270,7 +272,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--rl-line)] pb-3">
         <div className="flex items-center gap-3">
           <span className="font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            04 // PLANNER
+            05 // PLANNER
           </span>
           <h2 className="text-lg font-bold text-[var(--rl-ink)]">课程规划文件夹</h2>
           <RhineHeaderTelemetry label="PLANNER // ACTIVE" className="hidden sm:inline-flex" />
@@ -347,7 +349,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
           <TechTooltip compact label="清空重置全部规划数据">
             <button
               onClick={() => void handleResetAllClick()}
-              className="flex h-8 items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-xs text-[var(--rl-muted)] transition-colors hover:border-red-400 hover:text-red-500"
+              className="flex h-8 items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 text-xs text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-danger)] hover:text-[var(--rl-danger)]"
             >
               <RotateCcw className="h-3.5 w-3.5" /> 重置
             </button>
@@ -355,33 +357,42 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
         </div>
       </div>
 
-      {showNewFolder && (
-        <RhinePanelFrame className="flex items-center gap-2 p-3.5">
-          <input
-            value={newFolderName}
-            onChange={(e) => setNewFolderName(e.target.value)}
-            onKeyDown={(e) => e.key === "Enter" && handleCreateFolder()}
-            placeholder="输入课程文件夹名称（如：概率论与数理统计）"
-            className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-1.5 text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
-          />
-          <button
-            onClick={handleCreateFolder}
-            className="bg-[var(--rl-signal)] px-4 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+      <AnimatePresence>
+        {showNewFolder && (
+          <motion.div
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -4 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
           >
-            创建
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setShowNewFolder(false);
-              setNewFolderName("");
-            }}
-            className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-1.5 text-xs text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
-          >
-            取消
-          </button>
-        </RhinePanelFrame>
-      )}
+            <RhinePanelFrame className="flex items-center gap-2 p-3.5">
+              <input
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => e.key === "Enter" && handleCreateFolder()}
+                placeholder="输入课程文件夹名称（如：概率论与数理统计）"
+                className="flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-3 py-1.5 text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
+              />
+              <button
+                onClick={handleCreateFolder}
+                className="rl-btn-primary px-4 py-1.5 text-xs font-semibold"
+              >
+                创建
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNewFolder(false);
+                  setNewFolderName("");
+                }}
+                className="rl-btn-ghost px-3 py-1.5 text-xs text-[var(--rl-muted)]"
+              >
+                取消
+              </button>
+            </RhinePanelFrame>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Pending Auto-Extracted Candidates */}
       {pending.length > 0 && (
@@ -404,7 +415,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                 <button
                   type="button"
                   onClick={() => void onClearPending()}
-                  className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-0.5 text-[11px] text-[var(--rl-muted)] transition-colors hover:border-red-400 hover:text-red-500"
+                  className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-0.5 text-[11px] text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-danger)] hover:text-[var(--rl-danger)]"
                 >
                   清空待确认
                 </button>
@@ -530,12 +541,19 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   <button
                     key={k}
                     onClick={() => setKindFilter(k)}
-                    className={`border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    className={`relative z-10 border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                       kindFilter === k
-                        ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
+                        ? "border-transparent text-[var(--rl-signal-ink)]"
                         : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
                     }`}
                   >
+                    {kindFilter === k && (
+                      <motion.span
+                        layoutId="schedule-kind-pill"
+                        transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                        className="absolute inset-0 -z-10 bg-[var(--rl-signal)]"
+                      />
+                    )}
                     {label}
                   </button>
                 ))}
@@ -551,8 +569,15 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
               </div>
             </div>
 
-            {showForm && (
-              <div className="mb-3 space-y-2.5 border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5">
+            <AnimatePresence>
+              {showForm && (
+                <motion.div
+                  initial={{ opacity: 0, y: -6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
+                  className="mb-3 space-y-2.5 border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5"
+                >
                 <div className="grid grid-cols-1 gap-2 md:grid-cols-4">
                   <RhineSelect
                     value={kind}
@@ -592,19 +617,23 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                   />
                   <button
                     onClick={() => void handleSaveForm()}
-                    className="bg-[var(--rl-signal)] px-3 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+                    className="rl-btn-primary px-3 py-1.5 text-xs font-semibold"
                   >
                     {editingId ? "保存修改" : "确认添加"}
                   </button>
                 </div>
-              </div>
-            )}
+                </motion.div>
+              )}
+            </AnimatePresence>
 
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
               {folderItems.length === 0 ? (
-                <div className="py-12 text-center text-xs text-[var(--rl-muted)]">
-                  当前文件夹暂无记录，可点击右上角「添加条目」或「自动识取 DDL/考核」。
-                </div>
+                <RhineEmptyState
+                  code="PLANNER // 暂无记录"
+                  title="当前文件夹暂无规划条目"
+                  description="可点击右上角「添加条目」手动新建，或使用「自动识取 DDL/考核」提取课内时间节点。"
+                  className="my-2 border-dashed"
+                />
               ) : (
                 folderItems.map((it) => {
                   const meta = KIND_META[it.kind] ?? KIND_META.ddl;
@@ -670,7 +699,7 @@ export const ScheduleView: React.FC<ScheduleViewProps> = ({
                         <TechTooltip compact label="删除日程条目">
                           <button
                             onClick={() => void onDeleteItem(it.id)}
-                            className="p-1 text-[var(--rl-muted)] hover:text-red-500"
+                            className="p-1 text-[var(--rl-muted)] hover:text-[var(--rl-danger)]"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>

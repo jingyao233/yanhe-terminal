@@ -1,6 +1,6 @@
 import React, { lazy } from "react";
-import { motion } from "framer-motion";
-import { RhineHeaderTelemetry, RhinePanelFrame } from "../RhineDecorations";
+import { RhineHeaderTelemetry } from "../RhineDecorations";
+import { RhineEmptyState } from "../RhinePageStates";
 import { TechTooltip } from "../TechTooltip";
 import { CourseGridView } from "./CourseGridView";
 
@@ -35,8 +35,6 @@ interface CourseArchiveViewProps {
   onDeleteCourse: (coursePath: string, courseName: string) => void;
 }
 
-const SERENE_EASE = [0.22, 1, 0.36, 1] as const;
-
 export const CourseArchiveView: React.FC<CourseArchiveViewProps> = ({
   courses,
   downloadRoot,
@@ -60,18 +58,11 @@ export const CourseArchiveView: React.FC<CourseArchiveViewProps> = ({
   onDeleteCourse,
 }) => {
   return (
-    <motion.div
-      key="courses"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -6 }}
-      transition={{ duration: 0.24, ease: SERENE_EASE }}
-      className="space-y-5"
-    >
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rl-line)] pb-3.5">
         <div>
           <div className="flex items-center gap-3 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            <span>02 // COURSE ARCHIVE</span>
+            <span>02 // ARCHIVE</span>
             <RhineHeaderTelemetry label="INDEX // READY" />
           </div>
           <h2 className="mt-0.5 text-xl font-bold text-[var(--rl-ink)]">课程档案库</h2>
@@ -110,9 +101,11 @@ export const CourseArchiveView: React.FC<CourseArchiveViewProps> = ({
       </div>
 
       {courses.length === 0 ? (
-        <RhinePanelFrame className="p-10 text-center text-sm text-[var(--rl-muted)]">
-          当前 <code>download/</code> 暂无归档课程。
-        </RhinePanelFrame>
+        <RhineEmptyState
+          code="ARCHIVE // 暂无课程"
+          title="当前 download/ 目录暂无归档课程"
+          description="前往总览控制台拉取课程录像或导入本地视频后，档案将自动归类至此。"
+        />
       ) : archiveViewMode === "cabinet" ? (
         <CourseCassetteCabinet
           courses={courses}
@@ -142,6 +135,6 @@ export const CourseArchiveView: React.FC<CourseArchiveViewProps> = ({
           onDeleteCourse={onDeleteCourse}
         />
       )}
-    </motion.div>
+    </div>
   );
 };

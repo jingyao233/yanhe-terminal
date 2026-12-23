@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Check, GripVertical, Pencil, RotateCcw, X } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
+import { handleDragEdgeAutoScroll } from "../../lib/dragAutoScroll";
 
 interface CourseGridViewProps {
   courses: any[];
@@ -123,6 +124,7 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
             onDragStart={() => setDragPayload({ type: "course", coursePath: c.path })}
             onDragOver={(e) => {
               e.preventDefault();
+              handleDragEdgeAutoScroll(e, null);
               if (hoverCoursePath !== c.path) setHoverCoursePath(c.path);
             }}
             onDragLeave={() => {
@@ -159,8 +161,8 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                       onClick={() => onDeleteCourse(c.path, c.course_name)}
                       className={`px-1 font-sans text-xs leading-none transition-colors ${
                         confirmDeleteKey === `course:${c.path}`
-                          ? "bg-red-500/15 text-red-500"
-                          : "text-[var(--rl-muted)] opacity-50 hover:text-red-500 hover:opacity-100"
+                          ? "bg-[var(--rl-danger-soft)] text-[var(--rl-danger)]"
+                          : "text-[var(--rl-muted)] opacity-50 hover:text-[var(--rl-danger)] hover:opacity-100"
                       }`}
                     >
                       {confirmDeleteKey === `course:${c.path}` ? "确认删除?" : "×"}
@@ -244,7 +246,10 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                           label: s.label,
                         });
                       }}
-                      onDragOver={(e) => e.preventDefault()}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        handleDragEdgeAutoScroll(e, null);
+                      }}
                       onDrop={(e) => {
                         e.preventDefault();
                         void handleSessionDrop(e, c, s.label);
@@ -305,14 +310,14 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                                 )}
                                 {isSkippedEmpty && (
                                   <TechTooltip termKey="session_skip_empty">
-                                    <span className="shrink-0 border border-amber-500/60 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-amber-500">
+                                    <span className="shrink-0 border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[var(--rl-warn)]">
                                       SKIP // 空课
                                     </span>
                                   </TechTooltip>
                                 )}
                                 {!isSkippedEmpty && isInterrupted && (
                                   <TechTooltip termKey="session_pause_resume">
-                                    <span className="shrink-0 border border-sky-500/60 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-sky-500">
+                                    <span className="shrink-0 border border-[var(--rl-info-line)] bg-[var(--rl-info-soft)] px-1.5 py-0.5 font-mono-tech text-[9px] font-bold text-[var(--rl-info)]">
                                       PAUSE // 可续跑
                                     </span>
                                   </TechTooltip>
@@ -353,9 +358,9 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                               }
                               className={
                                 isSkippedEmpty
-                                  ? "border border-amber-500/50 bg-amber-500/10 px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-amber-500 transition-colors hover:bg-amber-500 hover:text-black"
+                                  ? "border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-warn)] transition-colors hover:bg-[var(--rl-warn)] hover:text-[var(--rl-signal-ink)]"
                                   : isInterrupted
-                                    ? "border border-sky-500/50 bg-sky-500/10 px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-sky-500 transition-colors hover:bg-sky-500 hover:text-black"
+                                    ? "border border-[var(--rl-info-line)] bg-[var(--rl-info-soft)] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-info)] transition-colors hover:bg-[var(--rl-info)] hover:text-[var(--rl-signal-ink)]"
                                     : "p-1 text-[var(--rl-muted)] opacity-0 transition-opacity group-hover:opacity-75 hover:!text-[var(--rl-accent)] hover:!opacity-100"
                               }
                             >
@@ -375,8 +380,8 @@ export const CourseGridView: React.FC<CourseGridViewProps> = ({
                               onClick={() => onDeleteSession(s.path, primaryTitle)}
                               className={`px-1.5 py-0.5 text-xs leading-none transition-all ${
                                 confirmDeleteKey === `session:${s.path}`
-                                  ? "bg-red-500/15 font-semibold text-red-500 opacity-100"
-                                  : "text-[var(--rl-muted)] opacity-0 group-hover:opacity-60 hover:!text-red-500 hover:!opacity-100"
+                                  ? "bg-[var(--rl-danger-soft)] font-semibold text-[var(--rl-danger)] opacity-100"
+                                  : "text-[var(--rl-muted)] opacity-0 group-hover:opacity-60 hover:!text-[var(--rl-danger)] hover:!opacity-100"
                               }`}
                             >
                               {confirmDeleteKey === `session:${s.path}` ? "确认删除?" : "×"}

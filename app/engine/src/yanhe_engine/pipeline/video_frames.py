@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 
-def _probe_dense_keyframes(video_path: Path, max_interval_sec: float = 5.5) -> bool:
+def _probe_dense_keyframes(video_path: Path, max_interval_sec: float = 4.0) -> bool:
     """Inspect packet headers at start/mid/late positions (no decoding) to verify keyframes stay dense."""
     try:
         import av  # type: ignore
@@ -43,9 +43,9 @@ def _probe_dense_keyframes(video_path: Path, max_interval_sec: float = 5.5) -> b
             elif container.duration is not None:
                 dur_sec = float(container.duration) / float(av.time_base)
 
-            # 对长视频抽查中段(40%)与后段(75%)，防止“前密后疏”在 NONKEY 模式下漏页
+            # 对长视频抽查 6 个均匀分布位置，防止中间某段“前密后疏”在 NONKEY 模式下漏页
             if dur_sec >= 120.0:
-                for ratio in (0.40, 0.75):
+                for ratio in (0.10, 0.25, 0.45, 0.65, 0.80, 0.92):
                     try:
                         target_pts = int((dur_sec * ratio) / tb)
                         container.seek(target_pts, any_frame=False, backward=True, stream=stream)
@@ -89,7 +89,7 @@ def open_video_frame_stream(
     out_h = max(2, int(round(height * (out_w / width) / 2)) * 2) if (width > 0 and out_w != width) else height
     min_step_sec = 1.0 / max(0.2, sample_fps)
 
-    # Use ultra-fast NONKEY skip for longer videos (> 60s) with dense keyframes (<= 5.5s)
+    # Use ultra-fast NONKEY skip for longer videos (> 60s) with dense keyframes (<= 4.0s)
     use_nonkey = duration_sec >= 60.0 and _probe_dense_keyframes(video_path)
 
     try:

@@ -58,6 +58,8 @@ def read_session_detail(session_dir: str) -> dict[str, Any]:
     )
     notes_file = target / "notes" / "notes.md"
     notes_markdown = read_text_flexible(notes_file) if notes_file.exists() else ""
+    compact_file = target / "notes" / "notes_compact.md"
+    notes_compact_markdown = read_text_flexible(compact_file) if compact_file.exists() else ""
     video_file = next((p for p in (target / "media").glob("*.mp4")), None)
     return {
         "session_dir": str(target),
@@ -72,6 +74,7 @@ def read_session_detail(session_dir: str) -> dict[str, Any]:
         "transcript_preview": transcript_preview,
         "transcript_segments": transcript_segments,
         "notes_markdown": notes_markdown,
+        "notes_compact_markdown": notes_compact_markdown,
     }
 
 
@@ -91,6 +94,8 @@ def move_session_to_course(session_dir: str, target_course: str) -> dict[str, An
         return {"status": "unchanged", "session_dir": str(target)}
     if dest.exists():
         dest = dest_course_dir / f"{target.name}_{time.strftime('%H%M%S')}"
+    old_course_dir = target.parent
+    old_label = target.name
     shutil.move(str(target), str(dest))
 
     meta_file = dest / "meta.json"
@@ -99,6 +104,43 @@ def move_session_to_course(session_dir: str, target_course: str) -> dict[str, An
         if isinstance(meta, dict):
             meta["course_name"] = dest_course_dir.name
             meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # Sync session_order from source course to destination course
+    src_course_meta_file = old_course_dir / "course.json"
+    if src_course_meta_file.exists():
+        src_meta = load_json_or(src_course_meta_file, {})
+        if isinstance(src_meta, dict) and isinstance(src_meta.get("session_order"), list):
+            new_order = [x for x in src_meta["session_order"] if x != old_label]
+            if len(new_order) != len(src_meta["session_order"]):
+                src_meta["session_order"] = new_order
+                src_course_meta_file.write_text(json.dumps(src_meta, indent=2, ensure_ascii=False), encoding="utf-8")
+    dst_course_meta_file = dest_course_dir / "course.json"
+    dst_meta = load_json_or(dst_course_meta_file, {}) if dst_course_meta_file.exists() else {}
+    if isinstance(dst_meta, dict):
+        dst_order = dst_meta.get("session_order") if isinstance(dst_meta.get("session_order"), list) else []
+        if dest.name not in dst_order:
+            dst_order.append(dest.name)
+            dst_meta["session_order"] = dst_order
+            dst_course_meta_file.write_text(json.dumps(dst_meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # Migrate exam-prep mastery status key from source course to destination course
+    src_prog_file = old_course_dir / "_exam_prep" / "progress.json"
+    if src_prog_file.exists():
+        src_prog = load_json_or(src_prog_file, {})
+        if isinstance(src_prog, dict) and isinstance(src_prog.get("session_status"), dict):
+            if old_label in src_prog["session_status"]:
+                moved_status = src_prog["session_status"].pop(old_label)
+                src_prog_file.write_text(json.dumps(src_prog, indent=2, ensure_ascii=False), encoding="utf-8")
+                dst_prog_file = dest_course_dir / "_exam_prep" / "progress.json"
+                dst_prog = load_json_or(dst_prog_file, {}) if dst_prog_file.exists() else {}
+                if not isinstance(dst_prog, dict):
+                    dst_prog = {}
+                dst_status_map = dst_prog.setdefault("session_status", {})
+                if isinstance(dst_status_map, dict):
+                    dst_status_map[dest.name] = moved_status
+                    dst_prog_file.parent.mkdir(parents=True, exist_ok=True)
+                    dst_prog_file.write_text(json.dumps(dst_prog, indent=2, ensure_ascii=False), encoding="utf-8")
+
     return {"status": "moved", "session_dir": str(dest), "course_name": dest_course_dir.name}
 
 
@@ -146,6 +188,19 @@ def rename_course_directory(course_dir: str, new_name: str) -> dict[str, Any]:
     if changed_schedule:
         ctx.schedule_store.save_items(schedule_items)
 
+    # Sync course_name inside _study_meta/mistakes.json
+    mistakes_file = root / "_study_meta" / "mistakes.json"
+    if mistakes_file.exists():
+        mistakes = load_json_or(mistakes_file, [])
+        if isinstance(mistakes, list):
+            changed_mistakes = False
+            for m in mistakes:
+                if isinstance(m, dict) and str(m.get("course_name") or "") == old_name:
+                    m["course_name"] = safe_name
+                    changed_mistakes = True
+            if changed_mistakes:
+                mistakes_file.write_text(json.dumps(mistakes, indent=2, ensure_ascii=False), encoding="utf-8")
+
     return {
         "status": "renamed",
         "old_course_dir": str(target),
@@ -188,6 +243,16 @@ def rename_session_directory(session_dir: str, new_label: str) -> dict[str, Any]
             if isinstance(sess_order, list):
                 course_meta["session_order"] = [safe_label if x == old_label else x for x in sess_order]
                 course_meta_file.write_text(json.dumps(course_meta, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    # Migrate exam-prep mastery status key so renamed sessions keep their review state
+    prog_file = dest.parent / "_exam_prep" / "progress.json"
+    if prog_file.exists():
+        prog = load_json_or(prog_file, {})
+        if isinstance(prog, dict) and isinstance(prog.get("session_status"), dict):
+            status_map = prog["session_status"]
+            if old_label in status_map:
+                status_map[safe_label] = status_map.pop(old_label)
+                prog_file.write_text(json.dumps(prog, indent=2, ensure_ascii=False), encoding="utf-8")
 
     return {
         "status": "renamed",

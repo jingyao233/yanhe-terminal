@@ -3,6 +3,7 @@ import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Activity,
   BookOpen,
+  BookOpenCheck,
   Calendar,
   Cpu,
   FolderOpen,
@@ -23,15 +24,19 @@ import { SettingsView } from "./components/SettingsView";
 import { ModulesView } from "./components/ModulesView";
 import { CommandPalette, type CommandAction } from "./components/CommandPalette";
 import { RhineBootIntro } from "./components/RhineBootIntro";
+import { RhineAmbientDecor } from "./components/RhineAmbientDecor";
 import { RhineOnboardingModal, shouldShowOnboarding } from "./components/RhineOnboardingModal";
+import { RhineModuleSkeleton } from "./components/RhinePageStates";
 import { OverviewConsole } from "./components/overview/OverviewConsole";
 import { CourseArchiveView } from "./components/archive/CourseArchiveView";
+import { getThemePageTransition } from "./lib/themeMotion";
 import { ENGINE_URL, useStudioStore, type ThemeMode, type Tier } from "./store/useStudioStore";
 import { THEME_REGISTRY, getNextThemeMode, getThemeMeta } from "./themeRegistry";
 
 export type { ThemeMode };
 
 const WorkbenchView = lazy(() => import("./components/WorkbenchView").then((m) => ({ default: m.WorkbenchView })));
+const ExamPrepView = lazy(() => import("./components/ExamPrepView").then((m) => ({ default: m.ExamPrepView })));
 const KnowledgeAndSearchModal = lazy(() =>
   import("./components/KnowledgeAndSearchModal").then((m) => ({ default: m.KnowledgeAndSearchModal }))
 );
@@ -86,6 +91,11 @@ export default function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [kgOpen, setKgOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState<boolean>(false);
+  const [settingsTabJump, setSettingsTabJump] = useState<{ tab: "credentials" | "hardware" | "appearance" | "update"; seq: number } | null>(null);
+  const openUpdateSettings = () => {
+    setSettingsTabJump((prev) => ({ tab: "update", seq: (prev?.seq ?? 0) + 1 }));
+    store.setTier("settings");
+  };
   const [archiveViewMode, setArchiveViewModeState] = useState<"cabinet" | "grid">(() => {
     try {
       const saved = localStorage.getItem("yanhe_archive_view_mode");
@@ -103,10 +113,38 @@ export default function App() {
     }
   };
   const mainRef = useRef<HTMLElement | null>(null);
+  const workbenchHostRef = useRef<HTMLDivElement | null>(null);
+  const [visitedTiers, setVisitedTiers] = useState<Partial<Record<Tier, boolean>>>(() => ({
+    [store.tier]: true,
+  }));
 
   const kgEnabled = store.isPluginEnabled("knowledge-graph");
   const cabinet3dEnabled = store.isPluginEnabled("3d-cabinet");
   const rhineFxEnabled = store.isPluginEnabled("rhine-fx");
+  const pageMotion = getThemePageTransition(store.theme, rhineFxEnabled && store.motionDecor);
+
+  const preloadTier = (tier: Tier) => {
+    if (tier === "courses" && cabinet3dEnabled) {
+      void import("./components/CourseCassetteCabinet");
+    } else if (tier === "workbench") {
+      void import("./components/WorkbenchView");
+    } else if (tier === "exam_prep") {
+      void import("./components/ExamPrepView");
+    }
+  };
+
+  useEffect(() => {
+    setVisitedTiers((prev) => (prev[store.tier] ? prev : { ...prev, [store.tier]: true }));
+    if (store.tier !== "workbench" && workbenchHostRef.current) {
+      workbenchHostRef.current.querySelectorAll("video").forEach((v) => {
+        try {
+          if (!v.paused) v.pause();
+        } catch {
+          // ignore media pause errors
+        }
+      });
+    }
+  }, [store.tier]);
 
   useEffect(() => {
     if (!rhineFxEnabled && shouldShowOnboarding()) {
@@ -126,7 +164,9 @@ export default function App() {
   }, [rhineFxEnabled, store.motionDecor]);
 
   useEffect(() => {
-    mainRef.current?.scrollTo({ top: 0 });
+    if (store.tier !== "workbench" && store.tier !== "exam_prep") {
+      mainRef.current?.scrollTo({ top: 0 });
+    }
   }, [store.tier]);
 
   useEffect(() => {
@@ -135,6 +175,7 @@ export default function App() {
         void import("./components/CourseCassetteCabinet");
       }
       void import("./components/WorkbenchView");
+      void import("./components/ExamPrepView");
     }, 800);
     return () => clearTimeout(timer);
   }, [cabinet3dEnabled]);
@@ -163,9 +204,10 @@ export default function App() {
     { id: "overview", label: "总览控制台", code: "01 // COMMAND", icon: <Activity className="h-4 w-4" /> },
     { id: "courses", label: "课程档案", code: "02 // ARCHIVE", icon: <BookOpen className="h-4 w-4" /> },
     { id: "workbench", label: "学习工作台", code: "03 // WORKBENCH", icon: <Layers className="h-4 w-4" /> },
-    { id: "schedule", label: "课程规划", code: "04 // PLANNER", icon: <Calendar className="h-4 w-4" /> },
-    { id: "modules", label: "模块中心", code: "05 // MODULES", icon: <Puzzle className="h-4 w-4" /> },
-    { id: "settings", label: "系统设置", code: "06 // CONFIG", icon: <Settings className="h-4 w-4" /> },
+    { id: "exam_prep", label: "考前复习", code: "04 // EXAM_PREP", icon: <BookOpenCheck className="h-4 w-4" /> },
+    { id: "schedule", label: "课程规划", code: "05 // PLANNER", icon: <Calendar className="h-4 w-4" /> },
+    { id: "modules", label: "模块中心", code: "06 // MODULES", icon: <Puzzle className="h-4 w-4" /> },
+    { id: "settings", label: "系统设置", code: "07 // CONFIG", icon: <Settings className="h-4 w-4" /> },
   ];
 
   const totalSessions = store.courses.reduce((acc, c) => acc + (c.sessions?.length ?? 0), 0);
@@ -173,9 +215,12 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="rhine-grid-bg flex h-screen w-screen flex-col overflow-hidden border border-[var(--rl-line)] text-[var(--rl-ink)]">
+      <div className="rl-app-shell rhine-grid-bg relative flex h-screen w-screen flex-col overflow-hidden border border-[var(--rl-line)] text-[var(--rl-ink)]">
+        <RhineAmbientDecor theme={store.theme} active={rhineFxEnabled && store.motionDecor} />
         {rhineFxEnabled && (
           <RhineBootIntro
+            engineReady={Boolean(store.config)}
+            appVersion={store.appUpdate.localVersion}
             onComplete={() => {
               if (shouldShowOnboarding()) setOnboardingOpen(true);
             }}
@@ -189,7 +234,7 @@ export default function App() {
         />
 
         {/* Top Light Serene Header */}
-        <header className="drag-region flex h-12 shrink-0 items-center justify-between border-b border-[var(--rl-line)] bg-[var(--rl-bg)]/90 px-5 backdrop-blur-md">
+        <header className="rl-header drag-region relative z-10 flex h-12 shrink-0 items-center justify-between px-5">
           <div className="flex items-center gap-3.5">
             <div className="flex h-7 w-7 items-center justify-center bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]">
               <Terminal className="h-4 w-4 stroke-[2.2]" />
@@ -206,13 +251,14 @@ export default function App() {
               v{store.appUpdate.localVersion}
             </span>
             {store.appUpdate.hasUpdate && (
-              <button
-                onClick={() => store.setTier("settings")}
-                title={`发现新版本 v${store.appUpdate.remoteVersion}，点击前往更新`}
-                className="no-drag flex items-center gap-1 border border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--rl-accent)] animate-pulse hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
-              >
-                NEW v{store.appUpdate.remoteVersion}
-              </button>
+              <TechTooltip compact label={`发现新版本 v${store.appUpdate.remoteVersion}，点击前往更新`}>
+                <button
+                  onClick={openUpdateSettings}
+                  className="no-drag flex items-center gap-1 border border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-2 py-0.5 font-mono-tech text-[10px] font-bold text-[var(--rl-accent)] animate-pulse hover:bg-[var(--rl-accent)] hover:text-[var(--rl-signal-ink)]"
+                >
+                  NEW v{store.appUpdate.remoteVersion}
+                </button>
+              </TechTooltip>
             )}
           </div>
 
@@ -230,7 +276,6 @@ export default function App() {
               <button
                 onClick={() => store.setTheme((prev) => getNextThemeMode(prev))}
                 className="flex items-center gap-1.5 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-ink)] transition-colors hover:border-[var(--rl-accent)]"
-                title={`当前：${getThemeMeta(store.theme).label}（点击切换下一套）`}
               >
                 <Sun className="h-3.5 w-3.5 text-[var(--rl-accent)]" />
                 <span>{getThemeMeta(store.theme).shortLabel}</span>
@@ -243,7 +288,7 @@ export default function App() {
                 className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-1 font-mono-tech text-[10px] text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
               >
                 <span>命令</span>
-                <span className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-1 text-[9px] text-[var(--rl-accent)]">
+                <span className="rl-kbd">
                   Ctrl+K
                 </span>
               </button>
@@ -283,7 +328,7 @@ export default function App() {
               </button>
               <button
                 onClick={() => window.yanheDesktop?.close()}
-                className="flex h-8 w-8 items-center justify-center border border-transparent text-[var(--rl-muted)] transition-colors hover:border-red-500/60 hover:bg-red-500/15 hover:text-red-500"
+                className="flex h-8 w-8 items-center justify-center border border-transparent text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-danger-line)] hover:bg-[var(--rl-danger-soft)] hover:text-[var(--rl-danger)]"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -292,8 +337,8 @@ export default function App() {
         </header>
 
         {/* Main Content */}
-        <div className="flex flex-1 overflow-hidden">
-          <aside className="flex w-56 shrink-0 flex-col justify-between border-r border-[var(--rl-line)] bg-[var(--rl-rail)]/75 p-4">
+        <div className="rl-app-main relative z-10 flex flex-1 overflow-hidden">
+          <aside className="rl-sidebar flex w-56 shrink-0 flex-col justify-between p-4">
             <div className="space-y-1.5">
               {navItems.map((item) => {
                 const active = store.tier === item.id;
@@ -301,6 +346,7 @@ export default function App() {
                   <button
                     key={item.id}
                     data-active={active}
+                    onMouseEnter={() => preloadTier(item.id)}
                     onClick={() => store.setTier(item.id)}
                     className="wb-nav-item flex w-full flex-col"
                   >
@@ -345,7 +391,6 @@ export default function App() {
                 <button
                   type="button"
                   onClick={() => void window.yanheDesktop?.openPath(store.downloadRoot)}
-                  title={`点击打开文件夹：${store.downloadRoot}`}
                   className="group w-full border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2 text-left transition-colors hover:border-[var(--rl-accent)]"
                 >
                   <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--rl-ink)]">
@@ -366,98 +411,26 @@ export default function App() {
 
           {/* Full-bleed Viewport */}
           <main ref={mainRef} className="flex-1 overflow-y-auto p-6">
-            <Suspense fallback={<div className="py-12 text-center font-mono-tech text-xs text-[var(--rl-muted)]">LOADING MODULE...</div>}>
-                {store.tier === "overview" && (
-                <OverviewConsole
-                  nowStr={nowStr}
-                  motionDecor={rhineFxEnabled && store.motionDecor}
-                  totalSessions={totalSessions}
-                  courses={store.courses}
-                  scheduleCount={store.scheduleCount}
-                  hasSavedToken={store.hasSavedToken}
-                  sourceMode={store.sourceMode}
-                  setSourceMode={store.setSourceMode}
-                  setTier={store.setTier}
-                  yanheSessionId={store.yanheSessionId}
-                  setYanheSessionId={store.setYanheSessionId}
-                  setYanheInspectInfo={store.setYanheInspectInfo}
-                  uploadedTranscript={store.uploadedTranscript}
-                  setUploadedTranscript={store.setUploadedTranscript}
-                  handleInspectYanhe={store.handleInspectYanhe}
-                  handleRunPipeline={store.handleRunPipeline}
-                  running={store.running}
-                  batchSubMode={store.batchSubMode}
-                  setBatchSubMode={store.setBatchSubMode}
-                  courseIdInput={store.courseIdInput}
-                  setCourseIdInput={store.setCourseIdInput}
-                  handleInspectCourse={store.handleInspectCourse}
-                  courseSessions={store.courseSessions}
-                  batchCourseName={store.batchCourseName}
-                  selectedBatchIds={store.selectedBatchIds}
-                  setSelectedBatchIds={store.setSelectedBatchIds}
-                  isSessionArchived={store.isSessionArchived}
-                  pipelineOptions={store.pipelineOptions}
-                  setPipelineOptions={store.setPipelineOptions}
-                  rawSessionIdsText={store.rawSessionIdsText}
-                  setRawSessionIdsText={store.setRawSessionIdsText}
-                  parsedManualIds={store.parsedManualIds}
-                  localCourseName={store.localCourseName}
-                  setLocalCourseName={store.setLocalCourseName}
-                  localSessionLabel={store.localSessionLabel}
-                  setLocalSessionLabel={store.setLocalSessionLabel}
-                  videoPath={store.videoPath}
-                  setVideoPath={store.setVideoPath}
-                  localSlidesPath={store.localSlidesPath}
-                  setLocalSlidesPath={store.setLocalSlidesPath}
-                  statusBanner={store.statusBanner}
-                  progress={store.progress}
-                  progressHistory={store.progressHistory}
-                  taskStartedAt={store.taskStartedAt}
-                  engineUrl={ENGINE_URL}
-                  onOpenSession={(path) => {
-                    store.setActiveSessionDir(path);
-                    store.setTier("workbench");
-                  }}
-                />
-              )}
-
-              {store.tier === "courses" && (
-                <CourseArchiveView
-                  courses={store.courses}
-                  downloadRoot={store.downloadRoot}
-                  cabinet3dEnabled={cabinet3dEnabled}
-                  archiveViewMode={cabinet3dEnabled ? archiveViewMode : "grid"}
-                  setArchiveViewMode={setArchiveViewMode}
-                  confirmDeleteKey={store.confirmDeleteKey}
-                  movingSessionDir={store.movingSessionDir}
-                  moveTargetCourse={store.moveTargetCourse}
-                  setMovingSessionDir={store.setMovingSessionDir}
-                  setMoveTargetCourse={store.setMoveTargetCourse}
-                  onOpenSession={(path) => {
-                    store.setActiveSessionDir(path);
-                    store.setTier("workbench");
-                  }}
-                  onResumeSession={store.handleResumeSession}
-                  onMoveSession={store.handleMoveSession}
-                  onDragMoveSession={store.handleDragMoveSession}
-                  onRenameCourse={store.handleRenameCourse}
-                  onRenameSession={store.handleRenameSession}
-                  onReorderCourses={store.handleReorderCourses}
-                  onReorderCourseSessions={store.handleReorderCourseSessions}
-                  onDeleteSession={store.handleDeleteSession}
-                  onDeleteCourse={store.handleDeleteCourse}
-                />
-              )}
-
-              {store.tier === "workbench" && (
-                <motion.div
-                  key="workbench"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.12, ease: sereneEase }}
-                  className="h-full"
+            <Suspense fallback={<RhineModuleSkeleton />}>
+              {/* Keep-alive heavy routes: instant 0ms switch-back with preserved state & scroll */}
+              {visitedTiers.workbench && (
+                <div
+                  ref={workbenchHostRef}
+                  className={store.tier === "workbench" ? "h-full" : "hidden"}
+                  aria-hidden={store.tier !== "workbench"}
                 >
-                  <WorkbenchView
+                  <motion.div
+                    key={store.tier === "workbench" ? "workbench-active" : "workbench-idle"}
+                    initial={store.tier === "workbench" && rhineFxEnabled && store.motionDecor ? { opacity: 0 } : false}
+                    animate={{ opacity: 1 }}
+                    transition={
+                      rhineFxEnabled && store.motionDecor
+                        ? { duration: 0.14, ease: sereneEase }
+                        : { duration: 0 }
+                    }
+                    className="h-full"
+                  >
+                    <WorkbenchView
                     engineUrl={ENGINE_URL}
                     courses={store.courses}
                     plugins={store.plugins}
@@ -495,19 +468,183 @@ export default function App() {
                     onLogPomodoro={store.handleLogPomodoro}
                     onAddMistake={store.handleAddMistake}
                     onDeleteMistake={store.handleDeleteMistake}
-                  />
-                </motion.div>
+                    />
+                  </motion.div>
+                </div>
               )}
 
-              {store.tier === "schedule" && (
-                <motion.div
-                  key="schedule"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.12, ease: sereneEase }}
-                  className="h-full"
+              {visitedTiers.exam_prep && (
+                <div
+                  className={store.tier === "exam_prep" ? "h-full" : "hidden"}
+                  aria-hidden={store.tier !== "exam_prep"}
                 >
-                  <ScheduleView
+                  <motion.div
+                    key={store.tier === "exam_prep" ? "exam-active" : "exam-idle"}
+                    initial={store.tier === "exam_prep" && rhineFxEnabled && store.motionDecor ? { opacity: 0 } : false}
+                    animate={{ opacity: 1 }}
+                    transition={
+                      rhineFxEnabled && store.motionDecor
+                        ? { duration: 0.14, ease: sereneEase }
+                        : { duration: 0 }
+                    }
+                    className="h-full"
+                  >
+                    <ExamPrepView
+                    courses={store.courses}
+                    overview={store.examPrepOverview}
+                    busy={store.examPrepBusy}
+                    engineOnline={Boolean(store.config)}
+                    compactRunningSessionDir={store.compactRunningSessionDir}
+                    compactQueuedDirs={store.compactQueuedDirs}
+                    notice={store.examPrepNotice}
+                    onDismissNotice={() => store.setExamPrepNotice(null)}
+                    onLoadOverview={store.loadExamPrepOverview}
+                    onGenerateCompact={store.handleGenerateCompactNote}
+                    onSaveCompact={store.handleSaveCompactNote}
+                    onBatchCompact={store.handleBatchCompactCourse}
+                    onCancelBatchCompact={store.handleCancelBatchCompact}
+                    onUpdateProgress={store.handleUpdateExamProgress}
+                    onGenerateCheatsheet={store.handleGenerateCourseCheatsheet}
+                    onExportBundle={store.handleExportExamBundle}
+                    onExportSessionCompact={store.handleExportSessionCompact}
+                    onSaveSyllabus={store.handleSaveExamSyllabus}
+                    onUploadSyllabus={store.handleUploadExamSyllabus}
+                    onImportMaterial={store.handleImportExamMaterial}
+                    onDeleteSession={store.handleDeleteExamSession}
+                    onOpenInWorkbench={(sessDir, slideNum) => {
+                      store.openSessionInWorkbench(sessDir, slideNum);
+                    }}
+                    onLogPomodoro={store.handleLogPomodoro}
+                    onNotifyInfo={store.notifyInfo}
+                    />
+                  </motion.div>
+                </div>
+              )}
+
+              <AnimatePresence mode="wait">
+                {store.tier === "overview" && (
+                  <motion.div
+                    key={`overview-${store.theme}`}
+                    initial={pageMotion.initial}
+                    animate={pageMotion.animate}
+                    exit={{ ...pageMotion.exit, transition: pageMotion.exitTransition }}
+                    transition={pageMotion.transition}
+                  >
+                    <OverviewConsole
+                  nowStr={nowStr}
+                  motionDecor={rhineFxEnabled && store.motionDecor}
+                  totalSessions={totalSessions}
+                  courses={store.courses}
+                  scheduleCount={store.scheduleCount}
+                  hasSavedToken={store.hasSavedToken}
+                  sourceMode={store.sourceMode}
+                  setSourceMode={store.setSourceMode}
+                  setTier={store.setTier}
+                  yanheSessionId={store.yanheSessionId}
+                  setYanheSessionId={store.setYanheSessionId}
+                  setYanheInspectInfo={store.setYanheInspectInfo}
+                  uploadedTranscript={store.uploadedTranscript}
+                  setUploadedTranscript={store.setUploadedTranscript}
+                  handleInspectYanhe={store.handleInspectYanhe}
+                  handleRunPipeline={store.handleRunPipeline}
+                  running={store.running}
+                  pendingJobsCount={store.pendingJobsCount}
+                  pendingJobLabels={store.pendingJobLabels}
+                  onClearPendingJobs={store.clearPendingJobs}
+                  batchSubMode={store.batchSubMode}
+                  setBatchSubMode={store.setBatchSubMode}
+                  courseIdInput={store.courseIdInput}
+                  setCourseIdInput={store.setCourseIdInput}
+                  handleInspectCourse={store.handleInspectCourse}
+                  courseSessions={store.courseSessions}
+                  batchCourseName={store.batchCourseName}
+                  selectedBatchIds={store.selectedBatchIds}
+                  setSelectedBatchIds={store.setSelectedBatchIds}
+                  isSessionArchived={store.isSessionArchived}
+                  pipelineOptions={store.pipelineOptions}
+                  setPipelineOptions={store.setPipelineOptions}
+                  notePreset={store.config?.llm?.note_preset}
+                  noteSourceFocus={store.config?.llm?.note_source_focus}
+                  onUpdateNoteOptions={(patch) => {
+                    store.saveConfigPatch((c: any) => ({
+                      ...c,
+                      llm: {
+                        ...c.llm,
+                        ...(patch.notePreset ? { note_preset: patch.notePreset } : {}),
+                        ...(patch.noteSourceFocus ? { note_source_focus: patch.noteSourceFocus } : {}),
+                      },
+                    }));
+                  }}
+                  rawSessionIdsText={store.rawSessionIdsText}
+                  setRawSessionIdsText={store.setRawSessionIdsText}
+                  parsedManualIds={store.parsedManualIds}
+                  localCourseName={store.localCourseName}
+                  setLocalCourseName={store.setLocalCourseName}
+                  localSessionLabel={store.localSessionLabel}
+                  setLocalSessionLabel={store.setLocalSessionLabel}
+                  videoPath={store.videoPath}
+                  setVideoPath={store.setVideoPath}
+                  localSlidesPath={store.localSlidesPath}
+                  setLocalSlidesPath={store.setLocalSlidesPath}
+                  statusBanner={store.statusBanner}
+                  progress={store.progress}
+                  progressHistory={store.progressHistory}
+                  taskStartedAt={store.taskStartedAt}
+                  engineUrl={ENGINE_URL}
+                  onOpenSession={(path) => {
+                    store.setActiveSessionDir(path);
+                    store.setTier("workbench");
+                  }}
+                    />
+                  </motion.div>
+                )}
+
+                {store.tier === "courses" && (
+                  <motion.div
+                    key={`courses-${store.theme}`}
+                    initial={pageMotion.initial}
+                    animate={pageMotion.animate}
+                    exit={{ ...pageMotion.exit, transition: pageMotion.exitTransition }}
+                    transition={pageMotion.transition}
+                  >
+                    <CourseArchiveView
+                  courses={store.courses}
+                  downloadRoot={store.downloadRoot}
+                  cabinet3dEnabled={cabinet3dEnabled}
+                  archiveViewMode={cabinet3dEnabled ? archiveViewMode : "grid"}
+                  setArchiveViewMode={setArchiveViewMode}
+                  confirmDeleteKey={store.confirmDeleteKey}
+                  movingSessionDir={store.movingSessionDir}
+                  moveTargetCourse={store.moveTargetCourse}
+                  setMovingSessionDir={store.setMovingSessionDir}
+                  setMoveTargetCourse={store.setMoveTargetCourse}
+                  onOpenSession={(path) => {
+                    store.setActiveSessionDir(path);
+                    store.setTier("workbench");
+                  }}
+                  onResumeSession={store.handleResumeSession}
+                  onMoveSession={store.handleMoveSession}
+                  onDragMoveSession={store.handleDragMoveSession}
+                  onRenameCourse={store.handleRenameCourse}
+                  onRenameSession={store.handleRenameSession}
+                  onReorderCourses={store.handleReorderCourses}
+                  onReorderCourseSessions={store.handleReorderCourseSessions}
+                  onDeleteSession={store.handleDeleteSession}
+                  onDeleteCourse={store.handleDeleteCourse}
+                    />
+                  </motion.div>
+                )}
+
+                {store.tier === "schedule" && (
+                  <motion.div
+                    key={`schedule-${store.theme}`}
+                    initial={pageMotion.initial}
+                    animate={pageMotion.animate}
+                    exit={{ ...pageMotion.exit, transition: pageMotion.exitTransition }}
+                    transition={pageMotion.transition}
+                    className="h-full"
+                  >
+                    <ScheduleView
                     engineUrl={ENGINE_URL}
                     courses={store.courses}
                     items={store.scheduleItems}
@@ -523,35 +660,37 @@ export default function App() {
                     onImportBit={store.handleImportBitSchedule}
                     onNotifyInfo={store.notifyInfo}
                     onNotifyError={store.notifyError}
-                  />
-                </motion.div>
-              )}
+                    />
+                  </motion.div>
+                )}
 
-              {store.tier === "modules" && (
-                <motion.div
-                  key="modules"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.12, ease: sereneEase }}
-                >
-                  <ModulesView
+                {store.tier === "modules" && (
+                  <motion.div
+                    key={`modules-${store.theme}`}
+                    initial={pageMotion.initial}
+                    animate={pageMotion.animate}
+                    exit={{ ...pageMotion.exit, transition: pageMotion.exitTransition }}
+                    transition={pageMotion.transition}
+                  >
+                    <ModulesView
                     plugins={store.plugins}
                     onTogglePlugin={store.handleTogglePlugin}
                     onApplyPreset={store.handleApplyPluginPreset}
                     onNavigateTier={store.setTier}
                     onOpenKnowledgeGraph={() => setKgOpen(true)}
-                  />
-                </motion.div>
-              )}
+                    />
+                  </motion.div>
+                )}
 
-              {store.tier === "settings" && (
-                <motion.div
-                  key="settings"
-                  initial={{ opacity: 0, y: 4 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.12, ease: sereneEase }}
-                >
-                  <SettingsView
+                {store.tier === "settings" && (
+                  <motion.div
+                    key={`settings-${store.theme}`}
+                    initial={pageMotion.initial}
+                    animate={pageMotion.animate}
+                    exit={{ ...pageMotion.exit, transition: pageMotion.exitTransition }}
+                    transition={pageMotion.transition}
+                  >
+                    <SettingsView
                     engineUrl={ENGINE_URL}
                     tokenStatus={store.tokenStatus}
                     config={store.config}
@@ -581,9 +720,12 @@ export default function App() {
                     onApplyAppUpdate={store.handleApplyAppUpdate}
                     onRestartAppUpdate={store.handleRestartAfterUpdate}
                     onReplayOnboarding={() => setOnboardingOpen(true)}
-                  />
-                </motion.div>
-              )}
+                    initialTab={settingsTabJump?.tab}
+                    tabJumpSeq={settingsTabJump?.seq}
+                    />
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </Suspense>
           </main>
         </div>
@@ -595,9 +737,10 @@ export default function App() {
               { id: "nav-overview", label: "01 总览控制台", group: "页面跳转", onSelect: () => store.setTier("overview") },
               { id: "nav-courses", label: "02 课程档案", group: "页面跳转", onSelect: () => store.setTier("courses") },
               { id: "nav-workbench", label: "03 学习工作台", group: "页面跳转", onSelect: () => store.setTier("workbench") },
-              { id: "nav-schedule", label: "04 课程规划", group: "页面跳转", onSelect: () => store.setTier("schedule") },
-              { id: "nav-modules", label: "05 模块中心", group: "页面跳转", onSelect: () => store.setTier("modules") },
-              { id: "nav-settings", label: "06 系统设置", group: "页面跳转", onSelect: () => store.setTier("settings") },
+              { id: "nav-exam-prep", label: "04 考前复习", group: "页面跳转", onSelect: () => store.setTier("exam_prep") },
+              { id: "nav-schedule", label: "05 课程规划", group: "页面跳转", onSelect: () => store.setTier("schedule") },
+              { id: "nav-modules", label: "06 模块中心", group: "页面跳转", onSelect: () => store.setTier("modules") },
+              { id: "nav-settings", label: "07 系统设置", group: "页面跳转", onSelect: () => store.setTier("settings") },
               {
                 id: "act-kg-search",
                 label: kgEnabled ? "全库转写检索 & 跨课程知识图谱" : "全库转写检索（搜原话）",
@@ -698,7 +841,7 @@ export default function App() {
                 <div className="mt-3 flex items-center gap-2">
                   <button
                     onClick={() => {
-                      store.setTier("settings");
+                      openUpdateSettings();
                       void store.handleApplyAppUpdate();
                     }}
                     disabled={store.appUpdate.status === "updating"}
@@ -707,7 +850,7 @@ export default function App() {
                     {store.appUpdate.status === "updating" ? `更新中 ${store.appUpdate.percent}%` : "立即更新"}
                   </button>
                   <button
-                    onClick={() => store.setTier("settings")}
+                    onClick={openUpdateSettings}
                     className="border border-[var(--rl-line-strong)] bg-[var(--rl-field)] px-2.5 py-1.5 text-[11px] text-[var(--rl-ink)] hover:border-[var(--rl-accent)]"
                   >
                     详情
@@ -734,7 +877,7 @@ export default function App() {
                 role="alert"
                 className={`pointer-events-auto relative overflow-hidden flex items-start justify-between gap-3 border px-4 py-3 text-xs shadow-[0_12px_32px_var(--rl-shadow)] backdrop-blur-md ${
                   store.bannerTone === "error"
-                    ? "border-red-500/80 bg-red-950/90 text-red-100"
+                    ? "border-[var(--rl-danger)] bg-[var(--rl-danger-soft)] text-[var(--rl-danger-ink)]"
                     : "border-[var(--rl-accent)] bg-[var(--rl-surface)]/95 text-[var(--rl-ink)]"
                 }`}
               >
@@ -749,7 +892,7 @@ export default function App() {
                 <div className="leading-relaxed">
                   <span
                     className={`mr-2 font-mono-tech text-[10px] font-bold uppercase ${
-                      store.bannerTone === "error" ? "text-red-300" : "text-[var(--rl-accent)]"
+                      store.bannerTone === "error" ? "text-[var(--rl-danger)]" : "text-[var(--rl-accent)]"
                     }`}
                   >
                     {store.bannerTone === "error" ? "FAULT // 异常提示" : "SYS // 系统通知"}
@@ -775,7 +918,7 @@ export default function App() {
                   style={{ transformOrigin: "left center" }}
                   className={`pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] ${
                     store.bannerTone === "error"
-                      ? "bg-red-400/80"
+                      ? "bg-[var(--rl-danger)]"
                       : "rhine-progress-stripes bg-[var(--rl-accent)]/85"
                   }`}
                 />

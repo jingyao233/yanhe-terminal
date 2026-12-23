@@ -26,13 +26,27 @@ function walkFiles(dir, exts, out = []) {
 export function computeBaseHash() {
   const hash = crypto.createHash("sha256");
 
-  // 1. Electron main & preload
-  for (const rel of ["app/electron/main.ts", "app/electron/preload.ts", "app/engine/pyproject.toml"]) {
+  // 1. Electron main, preload, chunkDownloader & engine pyproject
+  for (const rel of [
+    "app/electron/main.ts",
+    "app/electron/authWindows.ts",
+    "app/electron/preload.ts",
+    "app/electron/chunkDownloader.ts",
+    "app/engine/pyproject.toml",
+  ]) {
     const full = path.join(repoRoot, rel);
     if (fs.existsSync(full)) {
       hash.update(rel);
       hash.update(fs.readFileSync(full));
     }
+  }
+
+  // 1b. Plugin manifests (affect host capability wiring)
+  const pluginsDir = path.join(appDir, "plugins");
+  for (const file of walkFiles(pluginsDir, ["manifest.json"])) {
+    const rel = path.relative(repoRoot, file).replace(/\\/g, "/");
+    hash.update(rel);
+    hash.update(fs.readFileSync(file));
   }
 
   // 2. package.json excluding version so UI-only bumps keep the same base hash

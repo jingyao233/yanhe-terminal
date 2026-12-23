@@ -92,6 +92,7 @@ class SecretStore:
         self.key_file = config_dir / ".device.key"
         self.dpapi_key_file = config_dir / ".device.key.dpapi"
         self.secrets_file = config_dir / "secrets.enc"
+        self.last_load_error: str | None = None
 
     def _get_fernet(self) -> Fernet:
         self.config_dir.mkdir(parents=True, exist_ok=True)
@@ -133,18 +134,59 @@ class SecretStore:
 
     def load_all(self) -> dict[str, Any]:
         if not self.secrets_file.exists():
+            self.last_load_error = None
             return {}
         try:
             raw = self._get_fernet().decrypt(self.secrets_file.read_bytes())
-            return json.loads(raw.decode("utf-8-sig"))
-        except Exception:
+            data = json.loads(raw.decode("utf-8-sig"))
+            self.last_load_error = None
+            return data if isinstance(data, dict) else {}
+        except Exception as exc:
+            self.last_load_error = f"{type(exc).__name__}: {exc}"
             return {}
+
+    def _backup_corrupt_store(self) -> None:
+        """Preserve unreadable secrets.enc and key before overwriting with a new credential."""
+        import shutil
+        import time
+
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        if self.secrets_file.exists():
+            try:
+                shutil.copy2(self.secrets_file, self.secrets_file.with_name(f"secrets.enc.bak-{ts}"))
+            except Exception:
+                pass
+        if self.dpapi_key_file.exists():
+            try:
+                shutil.copy2(self.dpapi_key_file, self.dpapi_key_file.with_name(f".device.key.dpapi.bak-{ts}"))
+            except Exception:
+                pass
+
+    def _load_for_update(self) -> dict[str, Any]:
+        data = self.load_all()
+        if self.last_load_error and self.secrets_file.exists():
+            import logging
+
+            logging.getLogger(__name__).warning(
+                "检测到旧 secrets.enc 无法解密（%s），已自动备份旧密文后再写入新凭证。",
+                self.last_load_error,
+            )
+            self._backup_corrupt_store()
+        return data
 
     def save_all(self, data: dict[str, Any]) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        token = self._get_fernet().encrypt(payload)
+        try:
+            fernet = self._get_fernet()
+        except Exception:
+            # DPAPI key unreadable after OS reinstall: back up old key and mint a fresh one
+            self._backup_corrupt_store()
+            self.dpapi_key_file.unlink(missing_ok=True)
+            fernet = self._get_fernet()
+        token = fernet.encrypt(payload)
         self.secrets_file.write_bytes(token)
+        self.last_load_error = None
 
     def get_yanhe_token(self) -> str:
         raw = str(self.load_all().get("yanhe_token", "")).strip()
@@ -158,7 +200,7 @@ class SecretStore:
         return t.strip("'\"").strip()
 
     def set_yanhe_token(self, token: str) -> None:
-        data = self.load_all()
+        data = self._load_for_update()
         data["yanhe_token"] = self._clean_yanhe_token(token)
         self.save_all(data)
 
@@ -166,7 +208,7 @@ class SecretStore:
         return str(self.load_all().get("llm_api_key", ""))
 
     def set_llm_api_key(self, api_key: str) -> None:
-        data = self.load_all()
+        data = self._load_for_update()
         data["llm_api_key"] = api_key.strip()
         self.save_all(data)
 
@@ -174,6 +216,6 @@ class SecretStore:
         return str(self.load_all().get("asr_api_key", ""))
 
     def set_asr_api_key(self, api_key: str) -> None:
-        data = self.load_all()
+        data = self._load_for_update()
         data["asr_api_key"] = api_key.strip()
         self.save_all(data)

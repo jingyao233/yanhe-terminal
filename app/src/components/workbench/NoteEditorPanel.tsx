@@ -56,11 +56,39 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   const [insertOpen, setInsertOpen] = useState(false);
   const [insertTarget, setInsertTarget] = useState<string>("end");
   const [undoStack, setUndoStack] = useState<string[]>([]);
+  const [isDirty, setIsDirty] = useState(false);
   const insertRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const previewScrollRef = useRef<HTMLDivElement | null>(null);
   const ignoreScrollUntilRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const persistScrollTimerRef = useRef<number | null>(null);
+
+  const readSavedNoteScroll = (key?: string): number => {
+    if (!key) return 0;
+    try {
+      const raw = localStorage.getItem("yanhe.workbenchNoteScrollMap");
+      const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+      const val = map[key];
+      return typeof val === "number" && Number.isFinite(val) && val > 0 ? val : 0;
+    } catch {
+      return 0;
+    }
+  };
+
+  const writeSavedNoteScroll = (key: string | undefined, top: number) => {
+    if (!key) return;
+    try {
+      const raw = localStorage.getItem("yanhe.workbenchNoteScrollMap");
+      const map = raw ? (JSON.parse(raw) as Record<string, number>) : {};
+      map[key] = Math.round(top);
+      const keys = Object.keys(map);
+      if (keys.length > 80) delete map[keys[0]];
+      localStorage.setItem("yanhe.workbenchNoteScrollMap", JSON.stringify(map));
+    } catch {
+      // ignore
+    }
+  };
 
   const headings = useMemo(() => {
     const lines = notesDraft.split(/\r?\n/);
@@ -76,7 +104,42 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
 
   useEffect(() => {
     setUndoStack([]);
+    setIsDirty(false);
   }, [sessionKey]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        setIsDirty(false);
+        onSaveNotes();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [onSaveNotes]);
+
+  const restoredScrollRef = useRef<string>("");
+
+  useEffect(() => {
+    if (!sessionKey || noteMode === "edit" || !notesDraft.trim()) return;
+    const restoreKey = `${sessionKey}::${noteMode}`;
+    if (restoredScrollRef.current === restoreKey) return;
+    restoredScrollRef.current = restoreKey;
+    const savedTop = readSavedNoteScroll(sessionKey);
+    ignoreScrollUntilRef.current = Date.now() + 260;
+    const apply = () => {
+      if (previewScrollRef.current) {
+        previewScrollRef.current.scrollTop = savedTop;
+      }
+    };
+    const raf = window.requestAnimationFrame(apply);
+    const t2 = window.setTimeout(apply, 140);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(t2);
+    };
+  }, [sessionKey, noteMode, notesDraft]);
 
   useEffect(() => {
     const onDocClick = (e: MouseEvent) => {
@@ -91,6 +154,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   const applyDraftMutation = (nextText: string) => {
     setUndoStack((stk) => [...stk.slice(-14), notesDraft]);
     setNotesDraft(nextText);
+    setIsDirty(true);
   };
 
   const handleUndo = () => {
@@ -98,6 +162,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       if (stk.length === 0) return stk;
       const prev = stk[stk.length - 1];
       setNotesDraft(prev);
+      setIsDirty(true);
       return stk.slice(0, -1);
     });
   };
@@ -164,6 +229,31 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     }
   };
 
+  const computeAnchorScrollTop = (container: HTMLElement, btn: HTMLButtonElement): number => {
+    const cRect = container.getBoundingClientRect();
+    const topPad = Math.min(56, Math.max(28, container.clientHeight * 0.08));
+    const bRect = btn.getBoundingClientRect();
+    let targetEl: HTMLElement = btn;
+
+    const blockEl = btn.closest<HTMLElement>("h1, h2, h3, h4, p, li, blockquote");
+    if (blockEl && container.contains(blockEl)) {
+      if (/^H[1-4]$/.test(blockEl.tagName)) {
+        targetEl = blockEl;
+      } else {
+        const prev = blockEl.previousElementSibling as HTMLElement | null;
+        if (prev && /^H[1-4]$/.test(prev.tagName)) {
+          const prevRect = prev.getBoundingClientRect();
+          if (bRect.top - prevRect.top <= 180) {
+            targetEl = prev;
+          }
+        }
+      }
+    }
+
+    const tRect = targetEl.getBoundingClientRect();
+    return Math.max(0, container.scrollTop + (tRect.top - cRect.top) - topPad);
+  };
+
   useEffect(() => {
     if (syncPulse <= 0 || noteMode === "edit") return;
     const container = previewScrollRef.current;
@@ -186,11 +276,8 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       }
     }
     if (bestBtn && bestDiff <= 600) {
-      const cRect = container.getBoundingClientRect();
-      const bRect = bestBtn.getBoundingClientRect();
-      const targetTop =
-        container.scrollTop + (bRect.top - cRect.top) - container.clientHeight / 2 + bRect.height / 2;
-      container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      const targetTop = computeAnchorScrollTop(container, bestBtn);
+      container.scrollTo({ top: targetTop, behavior: "smooth" });
       bestBtn.classList.add("ring-2", "ring-[var(--rl-accent)]");
       const highlighted = bestBtn;
       window.setTimeout(() => {
@@ -243,11 +330,8 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     }
 
     if (bestBtn) {
-      const cRect = container.getBoundingClientRect();
-      const bRect = bestBtn.getBoundingClientRect();
-      const targetTop =
-        container.scrollTop + (bRect.top - cRect.top) - container.clientHeight / 2 + bRect.height / 2;
-      container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+      const targetTop = computeAnchorScrollTop(container, bestBtn);
+      container.scrollTo({ top: targetTop, behavior: "smooth" });
     } else {
       const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
       container.scrollTo({ top: maxTop * scrollSyncTarget.ratio, behavior: "smooth" });
@@ -255,8 +339,16 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   }, [syncScroll, scrollSyncTarget]);
 
   const handlePreviewScroll = () => {
-    if (!syncScroll || !onPanelScrollSync) return;
     if (Date.now() < ignoreScrollUntilRef.current) return;
+    const containerEl = previewScrollRef.current;
+    if (containerEl && sessionKey) {
+      const top = containerEl.scrollTop;
+      if (persistScrollTimerRef.current) window.clearTimeout(persistScrollTimerRef.current);
+      persistScrollTimerRef.current = window.setTimeout(() => {
+        writeSavedNoteScroll(sessionKey, top);
+      }, 150);
+    }
+    if (!syncScroll || !onPanelScrollSync) return;
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     scrollTimerRef.current = setTimeout(() => {
       const container = previewScrollRef.current;
@@ -264,25 +356,38 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       const maxTop = Math.max(1, container.scrollHeight - container.clientHeight);
       const ratio = container.scrollTop / maxTop;
       const rect = container.getBoundingClientRect();
-      const midY = rect.top + rect.height / 2;
+      // Align reading trigger line near the top (~22%) to match computeAnchorScrollTop.
+      const triggerY = rect.top + Math.min(140, Math.max(56, rect.height * 0.22));
 
       let bestTime = totalDurationSec > 0 ? ratio * totalDurationSec : 0;
       let bestSlide: number | null = null;
-      let bestDist = Infinity;
 
       const buttons = Array.from(
         container.querySelectorAll<HTMLButtonElement>("button[data-seek-sec], button[data-seek-slide]")
       );
+      // Pick the last anchor that has crossed the upper reading line so the active section stays in view.
+      let chosenBtn: HTMLButtonElement | null = null;
       for (const btn of buttons) {
         const bRect = btn.getBoundingClientRect();
-        const dist = Math.abs(bRect.top + bRect.height / 2 - midY);
-        if (dist > rect.height * 0.65) continue;
+        const bCenter = bRect.top + bRect.height / 2;
+        if (bCenter <= triggerY) {
+          chosenBtn = btn;
+        } else {
+          break;
+        }
+      }
+      if (!chosenBtn && buttons.length > 0) {
+        const firstRect = buttons[0].getBoundingClientRect();
+        if (firstRect.top < rect.bottom) {
+          chosenBtn = buttons[0];
+        }
+      }
 
-        const secAttr = btn.getAttribute("data-seek-sec");
-        if (secAttr !== null && dist < bestDist) {
+      if (chosenBtn) {
+        const secAttr = chosenBtn.getAttribute("data-seek-sec");
+        if (secAttr !== null) {
           const sec = Number(secAttr);
           if (Number.isFinite(sec)) {
-            bestDist = dist;
             bestTime = sec;
             const slIdx = slides.findIndex((sl) =>
               (sl.segments ?? []).some((seg) => bestTime >= seg.start_sec - 1 && bestTime <= seg.end_sec + 1)
@@ -290,11 +395,10 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
             if (slIdx >= 0) bestSlide = slIdx + 1;
           }
         }
-        const slAttr = btn.getAttribute("data-seek-slide");
-        if (slAttr !== null && dist < bestDist) {
+        const slAttr = chosenBtn.getAttribute("data-seek-slide");
+        if (slAttr !== null) {
           const idx = Number(slAttr);
           if (Number.isFinite(idx)) {
-            bestDist = dist;
             bestSlide = idx;
             const segStart = slides[idx - 1]?.segments?.[0]?.start_sec;
             if (typeof segStart === "number") bestTime = segStart;
@@ -307,7 +411,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   };
 
   return (
-    <RhinePanelFrame className={`flex flex-col p-4 ${expanded ? "h-[80vh]" : "h-[66vh]"}`}>
+    <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
       {renderHeader(
         <div className="flex flex-wrap items-center gap-1.5">
           <TechTooltip compact label="切换源码 / 双栏 / 富文本预览">
@@ -457,12 +561,20 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
               </button>
             </TechTooltip>
           )}
-          <button
-            onClick={onSaveNotes}
-            className="flex items-center gap-1 bg-[var(--rl-signal)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
-          >
-            <Save className="h-3 w-3" /> 保存
-          </button>
+          <TechTooltip compact label="保存笔记" shortcut="Ctrl+S">
+            <button
+              onClick={() => {
+                setIsDirty(false);
+                onSaveNotes();
+              }}
+              className="flex items-center gap-1 bg-[var(--rl-signal)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)]"
+            >
+              {isDirty && (
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--rl-warn)]" aria-label="有未保存修改" />
+              )}
+              <Save className="h-3 w-3" /> {isDirty ? "保存*" : "保存"}
+            </button>
+          </TechTooltip>
         </div>
       )}
       <div className={`grid min-h-0 flex-1 gap-3 ${noteMode === "split" ? "grid-cols-1 xl:grid-cols-2" : "grid-cols-1"}`}>
@@ -470,7 +582,10 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
           <textarea
             ref={textareaRef}
             value={notesDraft}
-            onChange={(e) => setNotesDraft(e.target.value)}
+            onChange={(e) => {
+              setNotesDraft(e.target.value);
+              setIsDirty(true);
+            }}
             placeholder="暂无笔记内容，完成语音转写与 AI 笔记生成后将自动显示在这里..."
             className="min-h-0 h-full w-full resize-none border border-[var(--rl-line)] bg-[var(--rl-field)] p-4 font-mono-tech text-[13.5px] leading-[1.7] text-[var(--rl-ink)] transition-colors focus:border-[var(--rl-accent)] focus:outline-none"
           />

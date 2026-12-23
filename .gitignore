@@ -80,3 +80,8 @@ SPEC.md
 
 # 宣传文案：仅本地使用，不随仓库公开
 docs/宣传文案.md
+
+# 运行态插件开关与本地归档历史草稿
+app/plugins_state.json
+docs/archive/
+tests/eval_exam_prep_20261218/

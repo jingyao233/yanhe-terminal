@@ -180,19 +180,48 @@ class StudyJsonStore:
         data = load_json_or(self.mistakes_file, [])
         return data if isinstance(data, list) else []
 
-    def add_mistake(self, course_name: str, question: str, analysis: str, tag: str = "薄弱点") -> list[dict[str, Any]]:
+    def add_mistake(
+        self,
+        course_name: str,
+        question: str,
+        analysis: str,
+        tag: str = "薄弱点",
+        *,
+        source_qid: str = "",
+        root_cause: str = "",
+    ) -> list[dict[str, Any]]:
         items = self.list_mistakes()
-        items.insert(
-            0,
-            {
-                "id": uuid.uuid4().hex[:8],
-                "course_name": course_name,
-                "question": question,
-                "analysis": analysis,
-                "tag": tag,
-                "created_at": time.strftime("%Y-%m-%d %H:%M"),
-            },
-        )
+        now_str = time.strftime("%Y-%m-%d %H:%M")
+        qid = (source_qid or "").strip()
+        if qid:
+            for existing in items:
+                if str(existing.get("source_qid") or "").strip() == qid:
+                    existing["course_name"] = course_name
+                    existing["question"] = question
+                    existing["analysis"] = analysis
+                    existing["tag"] = tag
+                    if root_cause:
+                        existing["root_cause"] = root_cause
+                    existing["wrong_count"] = int(existing.get("wrong_count", 1)) + 1
+                    existing["updated_at"] = now_str
+                    self.mistakes_file.write_text(
+                        json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8"
+                    )
+                    return items
+        entry: dict[str, Any] = {
+            "id": uuid.uuid4().hex[:8],
+            "course_name": course_name,
+            "question": question,
+            "analysis": analysis,
+            "tag": tag,
+            "created_at": now_str,
+        }
+        if qid:
+            entry["source_qid"] = qid
+            entry["wrong_count"] = 1
+        if root_cause:
+            entry["root_cause"] = root_cause
+        items.insert(0, entry)
         self.mistakes_file.write_text(json.dumps(items, indent=2, ensure_ascii=False), encoding="utf-8")
         return items
 

@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
-import { Download, FolderOpen, RefreshCw, Trash2, Zap } from "lucide-react";
+import { Check, Download, FolderOpen, RefreshCw, Trash2, Zap } from "lucide-react";
 import { RhinePanelFrame, RhineSelect, RhineToggle } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 
@@ -147,14 +147,14 @@ export const SettingsHardwareTab: React.FC<SettingsHardwareTabProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             {gpuStatus?.installed ? (
               <>
-                <span className="border border-emerald-500/60 bg-emerald-500/10 px-2 py-1 text-[11px] font-semibold text-emerald-500">
-                  ✓ 显卡加速已就绪
+                <span className="inline-flex items-center gap-1 border border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--rl-ok)]">
+                  <Check className="h-3 w-3 shrink-0" /> 显卡加速已就绪
                 </span>
                 <button
                   type="button"
                   onClick={() => void handleUninstallGpuPack()}
                   disabled={gpuBusy}
-                  className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-muted)] transition-colors hover:border-red-400 hover:text-red-500 disabled:opacity-50"
+                  className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-danger)] hover:text-[var(--rl-danger)] disabled:opacity-50"
                 >
                   <Trash2 className="h-3 w-3" /> 卸载加速包
                 </button>
@@ -197,7 +197,7 @@ export const SettingsHardwareTab: React.FC<SettingsHardwareTabProps> = ({
             <div className="mt-1.5 text-[11px] text-[var(--rl-muted)]">{gpuMessage}</div>
           )}
           {gpuError && (
-            <div className="mt-1.5 text-[11px] font-semibold text-red-500">{gpuError}</div>
+            <div className="mt-1.5 text-[11px] font-semibold text-[var(--rl-danger)]">{gpuError}</div>
           )}
         </div>
       </RhinePanelFrame>
@@ -259,22 +259,37 @@ export const SettingsHardwareTab: React.FC<SettingsHardwareTabProps> = ({
         />
 
         <div className="border border-[var(--rl-line)] bg-[var(--rl-field)] p-3.5">
-          <div className="mb-2.5 flex items-center justify-between gap-2 text-xs font-medium text-[var(--rl-ink-2)]">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-[var(--rl-ink-2)]">
             <TechTooltip termKey="retention_switch">事后媒体保留 &amp; 笔记风格</TechTooltip>
-            <RhineSelect
-              value={config.llm.note_preset}
-              onChange={(val) =>
-                saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, note_preset: val } }))
-              }
-              options={[
-                { value: "detailed", label: "详尽实录" },
-                { value: "exam", label: "考前提纲" },
-                { value: "formula", label: "公式推导" },
-                { value: "code", label: "实验代码" },
-              ]}
-              className="w-32"
-              menuClassName="right-0 left-auto"
-            />
+            <div className="flex items-center gap-1.5">
+              <RhineSelect
+                value={config.llm.note_source_focus || "balanced"}
+                onChange={(val) =>
+                  saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, note_source_focus: val } }))
+                }
+                options={[
+                  { value: "balanced", label: "素材均衡" },
+                  { value: "speech", label: "口述为主" },
+                  { value: "slides", label: "课件为主" },
+                ]}
+                className="w-28"
+                menuClassName="right-0 left-auto"
+              />
+              <RhineSelect
+                value={config.llm.note_preset}
+                onChange={(val) =>
+                  saveConfigPatch((c) => ({ ...c, llm: { ...c.llm, note_preset: val } }))
+                }
+                options={[
+                  { value: "detailed", label: "详尽实录" },
+                  { value: "exam", label: "考前提纲" },
+                  { value: "formula", label: "公式推导" },
+                  { value: "code", label: "实验代码" },
+                ]}
+                className="w-32"
+                menuClassName="right-0 left-auto"
+              />
+            </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {(
@@ -293,13 +308,13 @@ export const SettingsHardwareTab: React.FC<SettingsHardwareTabProps> = ({
                       retention: { ...c.retention, [key]: !active },
                     }))
                   }
-                  className={`border px-3 py-1 text-xs font-semibold transition-colors ${
+                  className={`inline-flex items-center gap-1 border px-3 py-1 text-xs font-semibold transition-colors ${
                     active
                       ? "border-[var(--rl-signal)] bg-[var(--rl-signal)] text-[var(--rl-signal-ink)]"
                       : "border-[var(--rl-line)] bg-[var(--rl-surface)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
                   }`}
                 >
-                  {active ? "✓ " : ""}
+                  {active && <Check className="h-3 w-3 shrink-0" />}
                   {name}
                 </button>
               );

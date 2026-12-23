@@ -109,7 +109,7 @@ export const KnowledgeAndSearchModal: React.FC<KnowledgeAndSearchModalProps> = (
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-[9991] flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-[9991] flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm"
           onClick={onClose}
         >
           <motion.div
@@ -157,7 +157,7 @@ export const KnowledgeAndSearchModal: React.FC<KnowledgeAndSearchModalProps> = (
           </div>
 
           {errorMsg && (
-            <div className="mb-3 border border-red-500/60 bg-red-500/10 px-3 py-2 text-xs text-red-500">
+            <div className="mb-3 border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-3 py-2 text-xs text-[var(--rl-danger)]">
               {errorMsg}
             </div>
           )}

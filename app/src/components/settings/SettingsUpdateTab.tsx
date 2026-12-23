@@ -14,8 +14,8 @@ const MIRROR_PRESETS = [
   { id: "direct", label: "GitHub 官方直连", prefix: "" },
   { id: "ghfast", label: "ghfast.top 镜像加速（常用稳定）", prefix: "https://ghfast.top/" },
   { id: "gh_proxy_com", label: "gh-proxy.com 镜像加速", prefix: "https://gh-proxy.com/" },
+  { id: "github_akams", label: "github.akams.cn 镜像加速", prefix: "https://github.akams.cn/" },
   { id: "githubproxy_cc", label: "githubproxy.cc 镜像加速", prefix: "https://githubproxy.cc/" },
-  { id: "ghproxy", label: "ghproxy.net 备用镜像", prefix: "https://ghproxy.net/" },
 ];
 
 interface SettingsUpdateTabProps {
@@ -24,7 +24,7 @@ interface SettingsUpdateTabProps {
   setUpdateMirror: (v: string) => void;
   updateConfigSaved: boolean;
   onSaveUpdateConfig: (mirrorVal?: string) => Promise<void>;
-  onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
+  onCheckAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<boolean | void>;
   onApplyAppUpdate: (repo?: string, branch?: string, mirror?: string) => Promise<void>;
   onRestartAppUpdate: () => Promise<void>;
 }
@@ -98,7 +98,7 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
             <button
               type="button"
               onClick={() => void onRestartAppUpdate()}
-              className="flex h-8 items-center gap-1.5 border border-emerald-500 bg-emerald-600 px-3 text-xs font-bold text-white hover:bg-emerald-500"
+              className="flex h-8 items-center gap-1.5 border border-[var(--rl-ok)] bg-[var(--rl-ok)] px-3 text-xs font-bold text-[var(--rl-ok-ink)] hover:bg-[var(--rl-ok)]"
             >
               <RotateCw className="h-3.5 w-3.5" />
               立即重启生效
@@ -154,9 +154,9 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
       <div
         className={`border px-3 py-2 text-xs ${
           appUpdate.status === "error"
-            ? "border-red-500/60 bg-red-500/10 text-red-500"
+            ? "border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] text-[var(--rl-danger)]"
             : appUpdate.status === "ready_restart"
-              ? "border-emerald-500/50 bg-emerald-500/10 text-emerald-600"
+              ? "border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] text-[var(--rl-ok)]"
               : appUpdate.hasUpdate
                 ? "border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)] text-[var(--rl-ink)]"
                 : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)]"
@@ -216,7 +216,7 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
             <Copy className="h-3 w-3" /> 复制推荐文案
           </button>
           {promoCopied && (
-            <span className="text-[11px] font-semibold text-emerald-500">
+            <span className="text-[11px] font-semibold text-[var(--rl-ok)]">
               已复制，可直接粘到群聊 / 朋友圈
             </span>
           )}

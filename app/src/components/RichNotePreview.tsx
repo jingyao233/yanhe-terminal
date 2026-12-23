@@ -1,538 +1,48 @@
-import React, { useEffect, useRef, useState } from "react";
-import katex from "katex";
-import "katex/dist/katex.min.css";
+import React, { useEffect, useRef } from "react";
 import {
-  SLIDE_ANCHOR_SRC,
-  normalizeNoteAnchors,
-  parseSlideAnchor,
-} from "../lib/noteAnchors";
+  parseMarkdownTableRow,
+  renderInlineMathAndText,
+  renderKatexSafe,
+  repairUnclosedVisualFences,
+  sanitizeMermaidCode,
+  splitMarkdownBlocks,
+} from "../lib/noteBlockParser";
+import { MermaidBlock } from "./noteBlocks/MermaidBlock";
+import {
+  EChartsBlock,
+  H5VisualBlock,
+  InteractiveAnimBlock,
+  ThreeSceneBlock,
+} from "./noteBlocks/ChartBlocks";
 
-let mermaidInitialized = false;
-
-/**
- * 清洗大模型生成的 Mermaid 流程图语法，防止节点/连线中的括号、冒号、引号导致渲染崩溃。
- */
-export function sanitizeMermaidCode(raw: string): string {
-  const normalized = (raw || "")
-    .replace(/\r\n/g, "\n")
-    .replace(/[—－]>/g, "-->")
-    .trim();
-  if (!normalized) return normalized;
-
-  const isFlowchart = /^(?:flowchart|graph)\b/im.test(normalized);
-  if (!isFlowchart) return normalized;
-
-  const quoteInner = (text: string): string => {
-    const trimmed = text.trim();
-    if (
-      (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'"))
-    ) {
-      return trimmed;
-    }
-    if (!/[()\[\]{}:;"'<>]/.test(trimmed)) {
-      return trimmed;
-    }
-    const safe = trimmed.replace(/"/g, "#quot;");
-    return `"${safe}"`;
-  };
-
-  return normalized
-    .split("\n")
-    .map((line) => {
-      const stripped = line.trim();
-      if (
-        !stripped ||
-        stripped.startsWith("%%") ||
-        /^(?:flowchart|graph|subgraph|end|classDef|class|style|linkStyle|click)\b/i.test(stripped)
-      ) {
-        return line;
-      }
-      // 1. 先处理连线标签 -->|label|
-      let out = line.replace(/(\-\->|\-\.\->|==>|\-\-\-)\|([^|\n]+)\|/g, (_m, arrow: string, lbl: string) => {
-        return `${arrow}|${quoteInner(lbl)}|`;
-      });
-      // 2. 处理常见节点形状：id[label] / id(label) / id{label}（单次扫描，避免二次匹配已包引号内部的括号）
-      out = out.replace(
-        /(\b[A-Za-z0-9_]+)(\[[^\]\n]+\]|\([^)\n]+\)|\{[^}\n]+\})/g,
-        (full, id: string, bracketed: string) => {
-          const openCh = bracketed[0];
-          const closeCh = bracketed[bracketed.length - 1];
-          const lbl = bracketed.slice(1, -1);
-          if (lbl.startsWith(openCh) || lbl.startsWith('"')) return full;
-          return `${id}${openCh}${quoteInner(lbl)}${closeCh}`;
-        }
-      );
-      return out;
-    })
-    .join("\n");
-}
-
-const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
-  const [svg, setSvg] = useState<string>("");
-  const [err, setErr] = useState<string>("");
-
-  useEffect(() => {
-    let alive = true;
-    const timer = window.setTimeout(() => {
-      void import("mermaid").then(({ default: mermaid }) => {
-        if (!alive) return;
-        if (!mermaidInitialized) {
-          mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "loose" });
-          mermaidInitialized = true;
-        }
-        const id = `mmd_${Math.random().toString(36).slice(2, 9)}`;
-        const safeCode = sanitizeMermaidCode(code);
-        mermaid
-          .render(id, safeCode)
-          .then((res) => {
-            if (alive) {
-              setSvg(res.svg);
-              setErr("");
-            }
-          })
-          .catch((e) => {
-            if (alive) setErr(String(e));
-          });
-      });
-    }, 220);
-    return () => {
-      alive = false;
-      window.clearTimeout(timer);
-    };
-  }, [code]);
-
-  if (err) {
-    return (
-      <pre className="my-2 overflow-x-auto border border-red-400/40 bg-red-500/10 p-2 text-xs text-red-400">
-        FLOWCHART // 流程图解析异常: {err}
-      </pre>
-    );
-  }
-  return (
-    <div
-      className="my-3 flex justify-center overflow-x-auto border border-[var(--rl-line)] bg-[var(--rl-field)] p-3"
-      dangerouslySetInnerHTML={{ __html: svg }}
-    />
-  );
-};
-
-const EChartsBlock: React.FC<{ optionRaw: string }> = ({ optionRaw }) => {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    const el = hostRef.current;
-    if (!el) return;
-    let alive = true;
-    let chart: any = null;
-    void import("echarts").then((echarts) => {
-      if (!alive || !hostRef.current) return;
-      try {
-        const opt = JSON.parse(optionRaw.trim());
-        chart = echarts.init(hostRef.current);
-        chart.setOption({ backgroundColor: "transparent", ...opt });
-        setErr("");
-      } catch (e) {
-        setErr(String(e));
-      }
-    });
-    const onResize = () => chart?.resize();
-    window.addEventListener("resize", onResize);
-    return () => {
-      alive = false;
-      window.removeEventListener("resize", onResize);
-      chart?.dispose();
-    };
-  }, [optionRaw]);
-
-  if (err) {
-    return (
-      <pre className="my-2 border border-red-400/40 bg-red-500/10 p-2 text-xs text-red-400">
-        CHART // 图表配置解析异常: {err}
-      </pre>
-    );
-  }
-  return (
-    <div className="my-3 border border-[var(--rl-line)] bg-[var(--rl-field)] p-3">
-      <div className="mb-1 font-mono-tech text-[10px] tracking-wider text-[var(--rl-accent)]">
-        ECHARTS // 动态数据图表（悬停读数）
-      </div>
-      <div ref={hostRef} className="h-[240px] w-full" />
-    </div>
-  );
-};
-
-const InteractiveAnimBlock: React.FC<{ specRaw: string }> = ({ specRaw }) => {
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  let spec: { type?: string; title?: string } = { type: "fourier", title: "傅里叶级数波形叠加" };
-  try {
-    spec = { ...spec, ...JSON.parse(specRaw.trim()) };
-  } catch {
-    if (specRaw.includes("damped")) spec = { type: "damped", title: "阻尼振动动态演化" };
-    else if (specRaw.includes("normal")) spec = { type: "normal", title: "正态分布参数调节" };
-  }
-
-  const [paramA, setParamA] = useState(spec.type === "fourier" ? 5 : spec.type === "damped" ? 0.25 : 0);
-  const [paramB, setParamB] = useState(spec.type === "normal" ? 1.0 : 2.2);
-  const [paused, setPaused] = useState(
-    () =>
-      (typeof document !== "undefined" && document.documentElement.dataset.motionDecor === "false") ||
-      (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
-  );
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
-
-    let rafId = 0;
-    const t0 = performance.now() / 1000;
-
-    const draw = () => {
-      rafId = requestAnimationFrame(draw);
-      const t = paused ? 0 : performance.now() / 1000 - t0;
-      const w = canvas.width;
-      const h = canvas.height;
-      ctx.clearRect(0, 0, w, h);
-
-      // Grid & axes
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.22)";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(0, h / 2);
-      ctx.lineTo(w, h / 2);
-      ctx.moveTo(w / 2, 0);
-      ctx.lineTo(w / 2, h);
-      ctx.stroke();
-
-      ctx.strokeStyle = "#c4833d";
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-
-      for (let px = 0; px < w; px++) {
-        const xNorm = (px / w) * 4 * Math.PI - 2 * Math.PI;
-        let yVal = 0;
-        if (spec.type === "damped") {
-          const xPos = (px / w) * 10;
-          const zeta = Math.max(0.02, paramA);
-          const omega = Math.max(0.5, paramB);
-          yVal = Math.exp(-zeta * xPos) * Math.cos(omega * xPos - t * 2.5);
-        } else if (spec.type === "normal") {
-          const x = (px / w) * 8 - 4;
-          const mu = paramA;
-          const sigma = Math.max(0.3, paramB);
-          yVal = (1 / (sigma * Math.sqrt(2 * Math.PI))) * Math.exp(-0.5 * ((x - mu) / sigma) ** 2) * 2.2 - 0.5;
-        } else {
-          // Fourier square-wave harmonic synthesis
-          const nTerms = Math.max(1, Math.round(paramA));
-          for (let k = 0; k < nTerms; k++) {
-            const n = 2 * k + 1;
-            yVal += (4 / (Math.PI * n)) * Math.sin(n * (xNorm - t * 1.4));
-          }
-          yVal *= 0.65;
-        }
-        const py = h / 2 - yVal * (h * 0.36);
-        if (px === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-    };
-    draw();
-    return () => cancelAnimationFrame(rafId);
-  }, [spec.type, paramA, paramB, paused]);
-
-  const labelA = spec.type === "fourier" ? `谐波阶数 N=${Math.round(paramA)}` : spec.type === "damped" ? `阻尼 ζ=${paramA.toFixed(2)}` : `均值 μ=${paramA.toFixed(1)}`;
-  const labelB = spec.type === "normal" ? `标准差 σ=${paramB.toFixed(2)}` : `频率 ω=${paramB.toFixed(1)}`;
-
-  return (
-    <div className="my-3 border border-[var(--rl-accent)]/50 bg-[var(--rl-field)] p-3">
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <span className="font-mono-tech font-semibold text-[var(--rl-accent)]">
-          INTERACTIVE // {spec.title}
-        </span>
-        <div className="flex items-center gap-3">
-          <label className="flex items-center gap-1.5 font-mono-tech text-[10px] text-[var(--rl-ink-2)]">
-            <span>{labelA}</span>
-            <input
-              type="range"
-              min={spec.type === "fourier" ? 1 : spec.type === "damped" ? 0.05 : -2}
-              max={spec.type === "fourier" ? 15 : spec.type === "damped" ? 0.8 : 2}
-              step={spec.type === "fourier" ? 1 : 0.05}
-              value={paramA}
-              onChange={(e) => setParamA(Number(e.target.value))}
-              className="w-20 accent-[var(--rl-accent)]"
-            />
-          </label>
-          {spec.type !== "fourier" && (
-            <label className="flex items-center gap-1.5 font-mono-tech text-[10px] text-[var(--rl-ink-2)]">
-              <span>{labelB}</span>
-              <input
-                type="range"
-                min={0.4}
-                max={4.5}
-                step={0.1}
-                value={paramB}
-                onChange={(e) => setParamB(Number(e.target.value))}
-                className="w-20 accent-[var(--rl-accent)]"
-              />
-            </label>
-          )}
-          <button
-            onClick={() => setPaused((v) => !v)}
-            className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[11px] text-[var(--rl-ink)]"
-          >
-            {paused ? "播放" : "暂停"}
-          </button>
-        </div>
-      </div>
-      <canvas ref={canvasRef} width={640} height={190} className="w-full border border-[var(--rl-line)] bg-[var(--rl-surface)]" />
-    </div>
-  );
-};
-
-const ThreeSceneBlock: React.FC<{ specRaw: string }> = ({ specRaw }) => {
-  const mountRef = useRef<HTMLDivElement | null>(null);
-  const [paused, setPaused] = useState(
-    () =>
-      (typeof document !== "undefined" && document.documentElement.dataset.motionDecor === "false") ||
-      (typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches)
-  );
-  const pausedRef = useRef(false);
-  pausedRef.current = paused;
-
-  let spec: { type?: string; title?: string } = { type: "surface", title: "3D 空间模型" };
-  try {
-    spec = { ...spec, ...JSON.parse(specRaw.trim()) };
-  } catch {
-    if (specRaw.includes("orbit")) spec.type = "orbit";
-    else if (specRaw.includes("vector")) spec.type = "vectors";
-    else if (specRaw.includes("gear") || specRaw.includes("mech")) spec.type = "gear";
-  }
-
-  useEffect(() => {
-    const container = mountRef.current;
-    if (!container) return;
-    let disposed = false;
-    let cleanupFn: (() => void) | null = null;
-
-    void import("three").then((THREE) => {
-      if (disposed || !mountRef.current) return;
-      const width = container.clientWidth || 420;
-      const height = 240;
-
-      const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(45, width / height, 0.1, 100);
-      camera.position.set(3.4, 2.6, 3.8);
-      camera.lookAt(0, 0, 0);
-
-      const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-      renderer.setSize(width, height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-      container.innerHTML = "";
-      container.appendChild(renderer.domElement);
-
-      const ambient = new THREE.AmbientLight(0xffffff, 0.7);
-      const dir = new THREE.DirectionalLight(0xffffff, 1.0);
-      dir.position.set(4, 6, 4);
-      scene.add(ambient, dir);
-
-      const axes = new THREE.AxesHelper(2.2);
-      scene.add(axes);
-
-      const group = new THREE.Group();
-      scene.add(group);
-
-      if (spec.type === "orbit") {
-        const core = new THREE.Mesh(
-          new THREE.SphereGeometry(0.45, 24, 24),
-          new THREE.MeshStandardMaterial({ color: 0x9b6b36, roughness: 0.35 })
-        );
-        group.add(core);
-        for (let i = 0; i < 3; i++) {
-          const ring = new THREE.Mesh(
-            new THREE.TorusGeometry(1.1 + i * 0.35, 0.02, 12, 64),
-            new THREE.MeshBasicMaterial({ color: 0x38bdf8 })
-          );
-          ring.rotation.x = Math.PI / 3 + i * 0.5;
-          ring.rotation.y = i * 0.7;
-          const sat = new THREE.Mesh(
-            new THREE.SphereGeometry(0.1, 16, 16),
-            new THREE.MeshStandardMaterial({ color: 0xf59e0b })
-          );
-          sat.position.x = 1.1 + i * 0.35;
-          ring.add(sat);
-          group.add(ring);
-        }
-      } else if (spec.type === "vectors") {
-        const origin = new THREE.Vector3(0, 0, 0);
-        group.add(new THREE.ArrowHelper(new THREE.Vector3(1, 0.3, 0.2).normalize(), origin, 1.8, 0xef4444));
-        group.add(new THREE.ArrowHelper(new THREE.Vector3(0.1, 1, 0.4).normalize(), origin, 1.8, 0x22c55e));
-        group.add(new THREE.ArrowHelper(new THREE.Vector3(0.2, -0.3, 1).normalize(), origin, 1.8, 0x38bdf8));
-      } else if (spec.type === "gear") {
-        const torus = new THREE.Mesh(
-          new THREE.TorusKnotGeometry(0.85, 0.24, 90, 16),
-          new THREE.MeshStandardMaterial({ color: 0x9b6b36, metalness: 0.45, roughness: 0.3 })
-        );
-        group.add(torus);
-      } else {
-        const geo = new THREE.PlaneGeometry(3.2, 3.2, 28, 28);
-        geo.rotateX(-Math.PI / 2);
-        const mat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, wireframe: true });
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.userData.isWave = true;
-        group.add(mesh);
-      }
-
-      let dragging = false;
-      let prevX = 0;
-      let prevY = 0;
-      const onDown = (e: MouseEvent) => {
-        dragging = true;
-        prevX = e.clientX;
-        prevY = e.clientY;
-      };
-      const onMove = (e: MouseEvent) => {
-        if (!dragging) return;
-        group.rotation.y += (e.clientX - prevX) * 0.01;
-        group.rotation.x += (e.clientY - prevY) * 0.01;
-        prevX = e.clientX;
-        prevY = e.clientY;
-      };
-      const onUp = () => {
-        dragging = false;
-      };
-      const dom = renderer.domElement;
-      dom.addEventListener("mousedown", onDown);
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-
-      let frameId = 0;
-      const clock = new THREE.Clock();
-      const animate = () => {
-        frameId = requestAnimationFrame(animate);
-        const t = clock.getElapsedTime();
-        if (!pausedRef.current) {
-          if (!dragging) group.rotation.y += 0.006;
-          group.children.forEach((ch: any) => {
-            if (ch.userData?.isWave && ch.geometry?.attributes?.position) {
-              const pos = ch.geometry.attributes.position;
-              for (let i = 0; i < pos.count; i++) {
-                const x = pos.getX(i);
-                const z = pos.getZ(i);
-                pos.setY(i, 0.35 * Math.sin(x * 2 + t * 2) * Math.cos(z * 2 + t * 1.5));
-              }
-              pos.needsUpdate = true;
-            }
-          });
-        }
-        renderer.render(scene, camera);
-      };
-      animate();
-
-      cleanupFn = () => {
-        cancelAnimationFrame(frameId);
-        dom.removeEventListener("mousedown", onDown);
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        renderer.dispose();
-        renderer.forceContextLoss();
-      };
-    });
-
-    return () => {
-      disposed = true;
-      cleanupFn?.();
-    };
-  }, [spec.type]);
-
-  return (
-    <div className="my-3 border border-[var(--rl-accent)]/50 bg-[var(--rl-field)] p-2.5">
-      <div className="mb-1.5 flex items-center justify-between text-xs">
-        <span className="font-semibold text-[var(--rl-accent)]">3D 交互模型 · {spec.title}（可拖拽旋转）</span>
-        <button
-          onClick={() => setPaused((v) => !v)}
-          className="border border-[var(--rl-line)] bg-[var(--rl-surface)] px-2 py-0.5 text-[11px] text-[var(--rl-ink)]"
-        >
-          {paused ? "继续动画" : "暂停动画"}
-        </button>
-      </div>
-      <div ref={mountRef} className="h-[240px] w-full cursor-grab overflow-hidden active:cursor-grabbing" />
-    </div>
-  );
-};
-
-function escapeHtml(raw: string): string {
-  return raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-function renderKatexSafe(tex: string, displayMode = false): string {
-  try {
-    return katex.renderToString(tex.trim(), { displayMode, throwOnError: false });
-  } catch {
-    return escapeHtml(displayMode ? `$$${tex}$$` : `$${tex}$`);
-  }
-}
-
-function renderInlineMathAndText(text: string): string {
-  // 去掉锚点外的反引号、合并同一行里重复贴的时间戳/页戳（长课 3 位分钟、多页范围都要认）。
-  const normalized = normalizeNoteAnchors(text);
-
-  // Protect code spans & math expressions BEFORE HTML escaping so <, >, &, * inside LaTeX remain intact.
-  const protectedTokens: string[] = [];
-  const stash = (html: string): string => {
-    const idx = protectedTokens.length;
-    protectedTokens.push(html);
-    return `\u0000YHT_${idx}\u0000`;
-  };
-
-  let masked = normalized.replace(
-    /`([^`]+)`/g,
-    (_m, code) => stash(`<code class="border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-1 py-0.5 font-mono-tech text-[12.5px]">${escapeHtml(code)}</code>`)
-  );
-  masked = masked.replace(/\$\$([^$\n]+?)\$\$/g, (_m, tex) => stash(renderKatexSafe(tex, false)));
-  masked = masked.replace(/\\\(([\s\S]+?)\\\)/g, (_m, tex) => stash(renderKatexSafe(tex, false)));
-  masked = masked.replace(/\$([^$\n]+?)\$/g, (_m, tex) => stash(renderKatexSafe(tex, false)));
-
-  const html = escapeHtml(masked)
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(
-      new RegExp("\\[(\\d{1,3}):(\\d{2})\\]", "g"),
-      (_m, mm, ss) =>
-        `<button type="button" data-seek-sec="${Number(mm) * 60 + Number(ss)}" class="ml-1 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">@${mm}:${ss}</button>`
-    )
-    .replace(
-      new RegExp(SLIDE_ANCHOR_SRC, "gi"),
-      (whole) => {
-        const { head, tail, isRange } = parseSlideAnchor(whole);
-        if (!head) return whole;
-        if (!isRange || tail === head) {
-          return `<button type="button" data-seek-slide="${head}" class="ml-0.5 inline-flex items-center gap-0.5 px-1 py-0 align-baseline font-mono-tech text-[11px] tabular-nums text-[var(--rl-muted)] opacity-65 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>`;
-        }
-        return (
-          `<span class="ml-0.5 inline-flex items-center font-mono-tech text-[11px] tabular-nums">` +
-          `<button type="button" data-seek-slide="${head}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${head}</button>` +
-          `<span class="text-[var(--rl-muted)] opacity-45">–</span>` +
-          `<button type="button" data-seek-slide="${tail}" class="px-1 py-0 text-[var(--rl-muted)] opacity-70 transition-colors hover:bg-[var(--rl-accent-soft)] hover:text-[var(--rl-accent)] hover:opacity-100">#P${tail}</button>` +
-          `</span>`
-        );
-      }
-    );
-
-  return html.replace(/\u0000YHT_(\d+)\u0000/g, (_m, idx) => protectedTokens[Number(idx)] ?? "");
-}
+export { parseMarkdownTableRow, sanitizeMermaidCode, splitMarkdownBlocks };
 
 export const RichNotePreview: React.FC<{
   markdown: string;
+  clozeMode?: boolean;
+  clozeResetSeq?: number;
+  wide?: boolean;
+  onClozeRevealChange?: (revealed: number, total: number) => void;
+  onClozeMissedChange?: (missedTerms: string[]) => void;
   onSeekTimestamp?: (sec: number) => void;
   onSeekSlide?: (slideNum: number) => void;
   onEditBlock?: (rawBlock: string) => void;
   onDeleteBlock?: (rawBlock: string) => void;
-}> = ({ markdown, onSeekTimestamp, onSeekSlide, onEditBlock, onDeleteBlock }) => {
-  const segments = markdown.split(
-    /(```(?:mermaid|3d|threejs|echarts|interactive|[\w-]*)\r?\n[\s\S]*?```|\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\])/g
-  );
+}> = ({
+  markdown,
+  clozeMode = false,
+  clozeResetSeq = 0,
+  wide = false,
+  onClozeRevealChange,
+  onClozeMissedChange,
+  onSeekTimestamp,
+  onSeekSlide,
+  onEditBlock,
+  onDeleteBlock,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const safeMarkdown = repairUnclosedVisualFences(markdown);
+  const segments = splitMarkdownBlocks(safeMarkdown);
 
   const wrapEditableBlock = (key: React.Key, rawBlock: string, child: React.ReactNode) => {
     if (!onEditBlock && !onDeleteBlock) return <React.Fragment key={key}>{child}</React.Fragment>;
@@ -552,7 +62,7 @@ export const RichNotePreview: React.FC<{
             <button
               type="button"
               onClick={() => onDeleteBlock(rawBlock)}
-              className="border border-red-400/50 bg-[var(--rl-surface)]/95 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-red-500 shadow-sm hover:bg-red-500 hover:text-white"
+              className="border border-[var(--rl-danger-line)] bg-[var(--rl-surface)]/95 px-2 py-0.5 font-mono-tech text-[11px] font-semibold text-[var(--rl-danger)] shadow-sm hover:bg-[var(--rl-danger)] hover:text-[var(--rl-danger-ink)]"
             >
               删除
             </button>
@@ -563,8 +73,32 @@ export const RichNotePreview: React.FC<{
     );
   };
 
+  const emitClozeStats = () => {
+    if (!containerRef.current) return;
+    if (onClozeRevealChange) {
+      const all = containerRef.current.querySelectorAll("mark.rl-key-point");
+      const rev = containerRef.current.querySelectorAll("mark.rl-key-point.rl-cloze-revealed");
+      onClozeRevealChange(rev.length, all.length);
+    }
+    if (onClozeMissedChange) {
+      const missedNodes = containerRef.current.querySelectorAll("mark.rl-key-point.rl-cloze-missed");
+      const terms = Array.from(missedNodes)
+        .map((n) => (n.textContent || "").trim())
+        .filter(Boolean);
+      onClozeMissedChange(Array.from(new Set(terms)));
+    }
+  };
+
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
+    if (clozeMode) {
+      const kpEl = target.closest<HTMLElement>("mark.rl-key-point");
+      if (kpEl) {
+        kpEl.classList.toggle("rl-cloze-revealed");
+        emitClozeStats();
+        return;
+      }
+    }
     const secBtn = target.closest<HTMLElement>("[data-seek-sec]");
     if (secBtn && onSeekTimestamp) {
       const sec = Number(secBtn.getAttribute("data-seek-sec"));
@@ -578,10 +112,42 @@ export const RichNotePreview: React.FC<{
     }
   };
 
+  const handleContainerContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!clozeMode) return;
+    const target = e.target as HTMLElement;
+    const kpEl = target.closest<HTMLElement>("mark.rl-key-point");
+    if (!kpEl) return;
+    e.preventDefault();
+    kpEl.classList.add("rl-cloze-revealed");
+    kpEl.classList.toggle("rl-cloze-missed");
+    emitClozeStats();
+  };
+
+  useEffect(() => {
+    if (containerRef.current && (!clozeMode || clozeResetSeq > 0)) {
+      const nodes = containerRef.current.querySelectorAll("mark.rl-key-point");
+      nodes.forEach((n) => {
+        n.classList.remove("rl-cloze-revealed");
+        if (!clozeMode || clozeResetSeq > 0) n.classList.remove("rl-cloze-missed");
+      });
+    }
+    emitClozeStats();
+  }, [markdown, clozeMode, clozeResetSeq]);
+
   return (
-    <div onClick={handleContainerClick} className="mx-auto max-w-[74ch] space-y-2.5 text-[14px] leading-[1.75] text-[var(--rl-ink)]">
+    <div
+      ref={containerRef}
+      onClick={handleContainerClick}
+      onContextMenu={handleContainerContextMenu}
+      className={`${wide ? "w-full" : "mx-auto max-w-[74ch]"} space-y-2.5 text-[14px] leading-[1.78] text-[var(--rl-ink)] ${
+        clozeMode ? "rl-cloze-active" : ""
+      }`}
+    >
       {segments.map((seg, idx) => {
         if (!seg.trim()) return null;
+        if (seg.startsWith("```h5")) {
+          return wrapEditableBlock(idx, seg, <H5VisualBlock code={seg.replace(/^```h5\r?\n?/, "").replace(/```$/, "")} />);
+        }
         if (seg.startsWith("```mermaid")) {
           return wrapEditableBlock(idx, seg, <MermaidBlock code={seg.replace(/^```mermaid\r?\n?/, "").replace(/```$/, "")} />);
         }
@@ -635,12 +201,7 @@ export const RichNotePreview: React.FC<{
                     tableLines.push(rawLines[i].trim());
                     i += 1;
                   }
-                  const parseCells = (row: string) =>
-                    row
-                      .replace(/^\|/, "")
-                      .replace(/\|$/, "")
-                      .split("|")
-                      .map((c) => c.trim());
+                  const parseCells = parseMarkdownTableRow;
                   if (tableLines.length >= 2) {
                     const headers = parseCells(tableLines[0]);
                     const isSep = /^[\s|:-]+$/.test(tableLines[1]);
@@ -705,15 +266,15 @@ export const RichNotePreview: React.FC<{
                     nodes.push(
                       <h3
                         key={i}
-                        className="pt-2 text-base font-bold text-[var(--rl-ink)]"
+                        className="mt-3.5 mb-1 border-l-2 border-[var(--rl-accent)] pl-2.5 text-[14.5px] font-bold text-[var(--rl-ink)]"
                         dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(headingText) }}
                       />
                     );
                   } else {
                     const cls =
                       level === 4
-                        ? "pt-1.5 text-[15px] font-bold text-[var(--rl-ink)]"
-                        : "pt-1 text-sm font-semibold text-[var(--rl-ink-2)]";
+                        ? "pt-1.5 text-[14px] font-bold text-[var(--rl-ink)]"
+                        : "pt-1 text-xs font-semibold text-[var(--rl-ink-2)]";
                     nodes.push(
                       <h4
                         key={i}
@@ -723,8 +284,13 @@ export const RichNotePreview: React.FC<{
                     );
                   }
                 } else if (t.startsWith(">")) {
-                  const content = t.slice(1).trim();
-                  const calloutMatch = content.match(/^\[!(IMPORTANT|TIP|WARNING|NOTE)\]\s*(.*)$/i);
+                  const quoteLines: string[] = [];
+                  while (i < rawLines.length && rawLines[i].trim().startsWith(">")) {
+                    quoteLines.push(rawLines[i].trim().slice(1).trim());
+                    i += 1;
+                  }
+                  const firstLine = quoteLines[0] ?? "";
+                  const calloutMatch = firstLine.match(/^\[!(IMPORTANT|TIP|WARNING|NOTE)\]\s*(.*)$/i);
                   if (calloutMatch) {
                     const kind = calloutMatch[1].toUpperCase();
                     const labelMap: Record<string, string> = {
@@ -733,29 +299,35 @@ export const RichNotePreview: React.FC<{
                       WARNING: "易错警示",
                       NOTE: "补充说明",
                     };
-                    const bodyText = calloutMatch[2].trim();
+                    const restLines = [calloutMatch[2].trim(), ...quoteLines.slice(1)].filter(Boolean);
                     nodes.push(
                       <blockquote
-                        key={i}
-                        className="my-2 border-l-2 border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-3 py-2 text-[var(--rl-ink)]"
+                        key={`bq_${i}`}
+                        className="my-2 border-l-2 border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-3.5 py-2.5 text-[13.5px] leading-relaxed text-[var(--rl-ink)]"
                       >
-                        <div className="mb-0.5 font-mono-tech text-[11px] font-bold tracking-wide text-[var(--rl-accent)]">
+                        <div className="mb-1 font-mono-tech text-[11px] font-bold tracking-wide text-[var(--rl-accent)]">
                           {labelMap[kind] ?? kind}
                         </div>
-                        {bodyText && (
-                          <div dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(bodyText) }} />
-                        )}
+                        <div className="space-y-1">
+                          {restLines.map((rl, rIdx) => (
+                            <div key={rIdx} dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(rl) }} />
+                          ))}
+                        </div>
                       </blockquote>
                     );
                   } else {
                     nodes.push(
                       <blockquote
-                        key={i}
-                        className="border-l-2 border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-3 py-1.5 text-[var(--rl-ink)]"
-                        dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(content) }}
-                      />
+                        key={`bq_${i}`}
+                        className="my-2 space-y-1 border-l-2 border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] px-3.5 py-2 text-[13.5px] leading-relaxed text-[var(--rl-ink)]"
+                      >
+                        {quoteLines.filter(Boolean).map((ql, qIdx) => (
+                          <div key={qIdx} dangerouslySetInnerHTML={{ __html: renderInlineMathAndText(ql) }} />
+                        ))}
+                      </blockquote>
                     );
                   }
+                  continue;
                 } else {
                   const imgMatch = t.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
                   const olMatch = t.match(/^(\d+)\.\s+(.*)$/);

@@ -1,5 +1,6 @@
 import React from "react";
-import { ArrowUpRight, BatteryCharging, CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
+import { motion } from "framer-motion";
+import { ArrowUpRight, BatteryCharging, Check, CheckCircle2, ShieldCheck, Sparkles } from "lucide-react";
 import { RhineHeaderTelemetry, RhinePanelFrame } from "./RhineDecorations";
 import { TechTooltip } from "./TechTooltip";
 import type { Tier } from "../store/useStudioStore";
@@ -79,7 +80,7 @@ export const ModulesView: React.FC<ModulesViewProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rl-line)] pb-3.5">
         <div>
           <div className="flex items-center gap-3 font-mono-tech text-[11px] font-medium text-[var(--rl-accent)]">
-            <span>05 // MODULES</span>
+            <span>06 // MODULES</span>
             <RhineHeaderTelemetry label={`EXT // ${enabledCount}/${plugins.length} ACTIVE`} />
           </div>
           <TechTooltip termKey="module_kernel" indicator>
@@ -119,22 +120,29 @@ export const ModulesView: React.FC<ModulesViewProps> = ({
           {CORE_BUILTIN_CAPS.map((cap) => (
             <span
               key={cap}
-              className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 py-0.5 text-[11px] text-[var(--rl-ink-2)]"
+              className="rl-badge inline-flex items-center gap-1 text-[11px] text-[var(--rl-ink-2)]"
             >
-              ✓ {cap}
+              <Check className="h-3 w-3 text-[var(--rl-accent)]" />
+              {cap}
             </span>
           ))}
         </div>
       </RhinePanelFrame>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {plugins.map((p) => {
+        {plugins.map((p, idx) => {
           const spec = MODULE_SPECS[p.id];
           const active = Boolean(p.enabled);
 
           return (
-            <RhinePanelFrame
+            <motion.div
               key={p.id}
+              initial={idx < 6 ? { opacity: 0, y: 8 } : false}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, delay: Math.min(idx, 5) * 0.035, ease: [0.22, 1, 0.36, 1] }}
+              className="h-full"
+            >
+            <RhinePanelFrame
               className={`flex h-full flex-col justify-between p-5 transition-opacity ${
                 active ? "" : "opacity-80"
               }`}
@@ -156,10 +164,8 @@ export const ModulesView: React.FC<ModulesViewProps> = ({
                   <button
                     type="button"
                     onClick={() => void onTogglePlugin(p)}
-                    className={`shrink-0 px-3.5 py-1 font-mono-tech text-xs font-semibold transition-all duration-200 ${
-                      active
-                        ? "bg-[var(--rl-signal)] text-[var(--rl-signal-ink)] hover:bg-[var(--rl-accent)]"
-                        : "border border-[var(--rl-line)] bg-[var(--rl-surface-soft)] text-[var(--rl-muted)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
+                    className={`shrink-0 px-3.5 py-1 font-mono-tech text-xs font-semibold ${
+                      active ? "rl-btn-primary" : "rl-btn-ghost text-[var(--rl-muted)]"
                     }`}
                   >
                     {active ? "已启用" : "已停用"}
@@ -209,6 +215,7 @@ export const ModulesView: React.FC<ModulesViewProps> = ({
                 </div>
               )}
             </RhinePanelFrame>
+            </motion.div>
           );
         })}
       </div>

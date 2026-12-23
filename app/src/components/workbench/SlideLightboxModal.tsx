@@ -32,6 +32,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
   const [annotSize, setAnnotSize] = useState<"sm" | "md" | "lg">("md");
   const [annotError, setAnnotError] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
+  const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null);
 
   const draggingPanRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const drawingRef = useRef(false);
@@ -45,6 +46,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
   const panLiveRef = useRef({ x: 0, y: 0 });
   const zoomLiveRef = useRef(1);
   zoomLiveRef.current = zoom;
+  const [canvasSize, setCanvasSize] = useState<{ w: number; h: number }>({ w: 1280, h: 720 });
   const lightboxViewportRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -56,6 +58,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
     strokePointsRef.current = [];
     setCanUndo(false);
     setAnnotError(null);
+    setActiveStepIdx(null);
   }, [lightboxIndex]);
 
   const drawSmoothStroke = (
@@ -275,6 +278,36 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                     @{Math.round(sessionDetail.slides[lightboxIndex].segments[0].start_sec)}s
                   </span>
                 )}
+                {sessionDetail.slides[lightboxIndex].steps &&
+                  sessionDetail.slides[lightboxIndex].steps!.length > 0 && (
+                    <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)] p-0.5 text-[10px]">
+                      {sessionDetail.slides[lightboxIndex].steps!.map((st, sIdx) => (
+                        <button
+                          key={`${st.image}-${sIdx}`}
+                          type="button"
+                          onClick={() => setActiveStepIdx(sIdx)}
+                          className={`px-1.5 py-0.5 transition-colors ${
+                            activeStepIdx === sIdx
+                              ? "bg-[var(--rl-accent)] font-semibold text-[var(--rl-signal-ink)]"
+                              : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                          }`}
+                        >
+                          {st.label || `步 ${sIdx + 1}`}
+                        </button>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => setActiveStepIdx(null)}
+                        className={`px-1.5 py-0.5 transition-colors ${
+                          activeStepIdx === null
+                            ? "bg-[var(--rl-accent)] font-semibold text-[var(--rl-signal-ink)]"
+                            : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                        }`}
+                      >
+                        完整
+                      </button>
+                    </div>
+                  )}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -362,9 +395,9 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                   {(
                     [
                       ["pan", "浏览/拖拽", Move, "text-[var(--rl-ink)]", "1"],
-                      ["red", "红笔标注", PenTool, "text-red-500", "2"],
-                      ["blue", "蓝笔标注", PenTool, "text-sky-500", "3"],
-                      ["highlight", "荧光高亮", Highlighter, "text-amber-500", "4"],
+                      ["red", "红笔标注", PenTool, "text-[var(--rl-danger)]", "2"],
+                      ["blue", "蓝笔标注", PenTool, "text-[var(--rl-info)]", "3"],
+                      ["highlight", "荧光高亮", Highlighter, "text-[var(--rl-warn)]", "4"],
                       ["eraser", "橡皮擦", Eraser, "text-[var(--rl-muted)]", "5"],
                     ] as const
                   ).map(([toolKey, tip, Icon, clr, keyHint]) => (
@@ -424,7 +457,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                           c?.getContext("2d")?.clearRect(0, 0, c.width, c.height);
                           void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id, true);
                         }}
-                        className="border-l border-[var(--rl-line)] px-2 py-1 text-red-500 hover:bg-red-500/10"
+                        className="border-l border-[var(--rl-line)] px-2 py-1 text-[var(--rl-danger)] hover:bg-[var(--rl-danger-soft)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -433,7 +466,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                 </div>
 
                 {annotError && (
-                  <span className="border border-red-500/50 bg-red-500/10 px-2 py-0.5 font-mono-tech text-[10px] text-red-500">
+                  <span className="border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-2 py-0.5 font-mono-tech text-[10px] text-[var(--rl-danger)]">
                     FAULT // {annotError}
                   </span>
                 )}
@@ -541,15 +574,32 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                 <img
                   draggable={false}
                   src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
-                    `${sessionDetail.session_dir}\\slides\\${sessionDetail.slides[lightboxIndex].image}`
+                    (() => {
+                      const cur = sessionDetail.slides[lightboxIndex];
+                      const rel =
+                        activeStepIdx !== null && cur.steps?.[activeStepIdx]?.image
+                          ? cur.steps[activeStepIdx].image
+                          : cur.image;
+                      return `${sessionDetail.session_dir}/slides/${rel}`;
+                    })()
                   )}&v=${slideImgVer}`}
                   alt={sessionDetail.slides[lightboxIndex].slide_id}
+                  onLoad={(e) => {
+                    const el = e.currentTarget;
+                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                      setCanvasSize((prev) =>
+                        prev.w === el.naturalWidth && prev.h === el.naturalHeight
+                          ? prev
+                          : { w: el.naturalWidth, h: el.naturalHeight }
+                      );
+                    }
+                  }}
                   className="max-h-[75vh] w-auto object-contain"
                 />
                 <canvas
                   ref={annotCanvasRef}
-                  width={1280}
-                  height={720}
+                  width={canvasSize.w}
+                  height={canvasSize.h}
                   onMouseDown={(e) => {
                     if (annotTool === "pan") return;
                     e.stopPropagation();
@@ -594,7 +644,11 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                     void persistAnnotationCanvas(sessionDetail.slides[lightboxIndex].slide_id);
                   }}
                   className={`absolute inset-0 h-full w-full ${
-                    annotTool === "pan" ? "pointer-events-none" : "cursor-crosshair"
+                    activeStepIdx !== null
+                      ? "pointer-events-none opacity-0"
+                      : annotTool === "pan"
+                        ? "pointer-events-none"
+                        : "cursor-crosshair"
                   }`}
                 />
               </div>

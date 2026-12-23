@@ -291,6 +291,7 @@ def transcribe_with_faster_whisper(
                 model=cfg.asr.model,
                 hotwords=hotwords,
                 emit=emit,
+                cancel_event=cancel_event,
             )
             if cloud_segs:
                 cloud_clean, _cloud_dropped = sanitize_transcribed_segments(
@@ -303,7 +304,12 @@ def transcribe_with_faster_whisper(
     if cfg and cfg.asr.provider == "local" and cfg.asr.engine == "sensevoice":
         try:
             sv_dir = session_paths.root.parents[2] / "_models" / "sensevoice"
-            sv_segs = transcribe_local_sensevoice(wav_path=wav_path, models_dir=sv_dir, emit=emit)
+            sv_segs = transcribe_local_sensevoice(
+                wav_path=wav_path,
+                models_dir=sv_dir,
+                emit=emit,
+                cancel_event=cancel_event,
+            )
             if sv_segs:
                 sv_dur = 0.0
                 try:

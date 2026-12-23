@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight } from "lucide-react";
+import { Group, Panel, Separator, type Layout } from "react-resizable-panels";
 import { RhinePanelFrame } from "./RhineDecorations";
 import { TechTooltip } from "./TechTooltip";
 import { StudyToolboxPanel } from "./StudyToolboxPanel";
@@ -24,6 +25,7 @@ export interface SessionDetail {
     image: string;
     ocr_text: string;
     segments: Array<{ start_sec: number; end_sec: number }>;
+    steps?: Array<{ image: string; start_sec: number; end_sec: number; label?: string }>;
   }>;
   video_clips?: Array<{
     clip_id: string;
@@ -39,6 +41,7 @@ export interface SessionDetail {
   transcript_preview: string[];
   transcript_segments: Array<{ start?: number; start_sec?: number; end?: number; text: string; para?: number }>;
   notes_markdown: string;
+  notes_compact_markdown?: string;
 }
 
 export interface ScrollSyncTarget {
@@ -52,8 +55,10 @@ export interface ScrollSyncTarget {
 type SizeScale = "S" | "M" | "L"; // Bounded sizes: 4 / 6 / 8 cols on 12-col grid
 
 const WORKBENCH_LAYOUT_KEY = "yanhe_workbench_layout_v2";
+const WORKBENCH_SPLITS_KEY = "yanhe_workbench_split_sizes_v1";
 const WORKBENCH_SYNC_SCROLL_KEY = "yanhe_workbench_sync_scroll";
-const DEFAULT_MODULE_ORDER: ModuleId[] = ["slides", "editor", "transcript", "ai", "video", "toolbox"];
+const TOP_ROW_MODULES = new Set<ModuleId>(["slides", "editor", "video"]);
+const DEFAULT_MODULE_ORDER: ModuleId[] = ["slides", "editor", "video", "transcript", "ai", "toolbox"];
 const DEFAULT_VISIBLE_MODULES: Record<ModuleId, boolean> = {
   slides: true,
   ai: true,
@@ -62,6 +67,32 @@ const DEFAULT_VISIBLE_MODULES: Record<ModuleId, boolean> = {
   video: true,
   toolbox: true,
 };
+function loadSavedSplitLayouts(): Record<string, Layout> {
+  try {
+    const raw = localStorage.getItem(WORKBENCH_SPLITS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, Layout>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function getValidDefaultLayout(
+  saved: Record<string, Layout>,
+  layoutKey: string,
+  panelIds: string[]
+): Layout | undefined {
+  const lay = saved[layoutKey];
+  if (!lay || typeof lay !== "object") return undefined;
+  const keys = Object.keys(lay);
+  if (keys.length !== panelIds.length) return undefined;
+  if (!panelIds.every((id) => typeof lay[id] === "number" && Number.isFinite(lay[id]))) {
+    return undefined;
+  }
+  return lay;
+}
+
 const DEFAULT_MODULE_SIZES: Record<ModuleId, SizeScale> = {
   slides: "M",
   editor: "M",
@@ -79,14 +110,6 @@ const STUDY_PRESET_VISIBLE: Record<ModuleId, boolean> = {
   ai: false,
   video: false,
   toolbox: false,
-};
-const STUDY_PRESET_SIZES: Record<ModuleId, SizeScale> = {
-  slides: "M",
-  editor: "M",
-  transcript: "L",
-  ai: "S",
-  video: "S",
-  toolbox: "L",
 };
 
 function loadSavedWorkbenchLayout(): {
@@ -316,29 +339,63 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const [initialLayout] = useState(() => loadSavedWorkbenchLayout());
   const [moduleOrder, setModuleOrder] = useState<ModuleId[]>(initialLayout.order);
   const [visibleModules, setVisibleModules] = useState<Record<ModuleId, boolean>>(initialLayout.visible);
-  const [moduleSizes, setModuleSizes] = useState<Record<ModuleId, SizeScale>>(initialLayout.sizes);
+  const [splitLayouts, setSplitLayouts] = useState<Record<string, Layout>>(() => loadSavedSplitLayouts());
+  const [splitResetTick, setSplitResetTick] = useState(0);
 
   useEffect(() => {
     try {
       localStorage.setItem(
         WORKBENCH_LAYOUT_KEY,
-        JSON.stringify({ order: moduleOrder, visible: visibleModules, sizes: moduleSizes })
+        JSON.stringify({ order: moduleOrder, visible: visibleModules })
       );
     } catch {
       // ignore storage quota errors
     }
-  }, [moduleOrder, visibleModules, moduleSizes]);
+  }, [moduleOrder, visibleModules]);
+
+  const persistSplitLayout = (groupKey: string, layout: Layout) => {
+    setSplitLayouts((prev) => {
+      const next = { ...prev, [groupKey]: layout };
+      try {
+        localStorage.setItem(WORKBENCH_SPLITS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+  };
+
+  const resetSplitGroup = (groupKey: string) => {
+    setSplitLayouts((prev) => {
+      const next = { ...prev };
+      delete next[groupKey];
+      try {
+        localStorage.setItem(WORKBENCH_SPLITS_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
+    setSplitResetTick((t) => t + 1);
+  };
 
   const applyStudyPreset = () => {
     setModuleOrder(STUDY_PRESET_ORDER);
     setVisibleModules(STUDY_PRESET_VISIBLE);
-    setModuleSizes(STUDY_PRESET_SIZES);
+    setNoteExpanded(false);
   };
 
   const resetDefaultLayout = () => {
     setModuleOrder(DEFAULT_MODULE_ORDER);
     setVisibleModules(DEFAULT_VISIBLE_MODULES);
-    setModuleSizes(DEFAULT_MODULE_SIZES);
+    setNoteExpanded(false);
+    setSplitLayouts({});
+    setSplitResetTick((t) => t + 1);
+    try {
+      localStorage.removeItem(WORKBENCH_SPLITS_KEY);
+    } catch {
+      // ignore storage quota errors
+    }
   };
 
   const isPluginOn = (id: string) => {
@@ -351,17 +408,16 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
   const toggleModule = (id: ModuleId) =>
     setVisibleModules((prev) => ({ ...prev, [id]: !prev[id] }));
 
-  const cycleSize = (id: ModuleId) => {
-    const order: SizeScale[] = ["S", "M", "L"];
-    setModuleSizes((prev) => {
-      const next = order[(order.indexOf(prev[id]) + 1) % order.length];
-      return { ...prev, [id]: next };
-    });
-  };
-
   const swapModule = (id: ModuleId, dir: -1 | 1) => {
+    const sameRow = (m: ModuleId) => TOP_ROW_MODULES.has(m) === TOP_ROW_MODULES.has(id);
     setModuleOrder((prev) => {
-      const activeList = prev.filter((m) => (m === "video" ? hasVideo : true) && visibleModules[m]);
+      const activeList = prev.filter(
+        (m) =>
+          sameRow(m) &&
+          (m === "video" ? hasVideo : true) &&
+          (m === "toolbox" ? isPluginOn("study-loop") : true) &&
+          visibleModules[m]
+      );
       const posInActive = activeList.indexOf(id);
       const targetPos = posInActive + dir;
       if (posInActive < 0 || targetPos < 0 || targetPos >= activeList.length) return prev;
@@ -372,14 +428,6 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       [next[i1], next[i2]] = [next[i2], next[i1]];
       return next;
     });
-  };
-
-  const spanClass = (id: ModuleId) => {
-    if (id === "editor" && noteExpanded) return "col-span-12";
-    const sz = moduleSizes[id];
-    if (sz === "L") return "col-span-12 lg:col-span-8";
-    if (sz === "M") return "col-span-12 lg:col-span-6";
-    return "col-span-12 lg:col-span-4";
   };
 
   useEffect(() => {
@@ -423,7 +471,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             <ArrowLeft className="h-3 w-3" />
           </button>
         </TechTooltip>
-        <TechTooltip compact label="后移交换位置">
+        <TechTooltip compact label="同排后移交换位置">
           <button
             onClick={() => swapModule(id, 1)}
             className="flex h-6 w-6 items-center justify-center border border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-ink)]"
@@ -431,17 +479,193 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
             <ArrowRight className="h-3 w-3" />
           </button>
         </TechTooltip>
-        <TechTooltip termKey="wb_layout_controls">
-          <button
-            onClick={() => cycleSize(id)}
-            className="flex h-6 min-w-[26px] items-center justify-center border border-[var(--rl-line)] bg-[var(--rl-field)] px-1.5 font-mono-tech text-[10px] font-medium text-[var(--rl-muted)] transition-colors hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
-          >
-            {moduleSizes[id]}
-          </button>
-        </TechTooltip>
       </div>
     </div>
   );
+
+  const renderPanelContent = (modId: ModuleId) => {
+    if (!sessionDetail) return null;
+    if (modId === "slides") {
+      return (
+        <SlidePreviewPanel
+          engineUrl={engineUrl}
+          sessionDetail={sessionDetail}
+          currentTime={currentTime}
+          linkedSlideIndex={linkedSlideIndex}
+          syncPulse={syncPulse}
+          syncScroll={syncScroll}
+          scrollSyncTarget={scrollSyncTarget}
+          totalDurationSec={totalDurationSec}
+          onPanelScrollSync={handlePanelScrollSync}
+          onSelectSlide={onJumpToSlide}
+          onReorderSlides={onReorderSlides}
+          onDeleteSlide={onDeleteSlide}
+          onEnhanceSlide={onEnhanceSlide}
+          onImportSlides={onImportSlides}
+          onMergeSlides={onMergeSlides}
+          onAskSlide={(slideId, slideLabel) => setAiTarget({ slideId, slideLabel })}
+          renderHeader={(extra) =>
+            renderModuleHeader("slides", `PPT 预览 (${sessionDetail.slides.length} 页)`, extra)
+          }
+        />
+      );
+    }
+    if (modId === "ai") {
+      return (
+        <AskAiPanel
+          sessionKey={sessionDetail.session_dir}
+          aiAnswer={aiAnswer}
+          askingAi={askingAi}
+          hasVideo={hasVideo}
+          aiTarget={aiTarget}
+          onClearAiTarget={() => setAiTarget(null)}
+          seekTo={onJumpToTime}
+          onAskAi={onAskAi}
+          renderHeader={(extra) => renderModuleHeader("ai", "问 AI（带时间溯源）", extra)}
+        />
+      );
+    }
+    if (modId === "editor") {
+      return (
+        <NoteEditorPanel
+          sessionKey={sessionDetail.session_dir}
+          notesDraft={notesDraft}
+          setNotesDraft={setNotesDraft}
+          richNotesEnabled={isPluginOn("rich-notes")}
+          expanded={noteExpanded}
+          onToggleExpand={() => setNoteExpanded((v) => !v)}
+          slides={sessionDetail.slides}
+          linkedTimeSec={linkedTimeSec}
+          syncPulse={syncPulse}
+          syncScroll={syncScroll}
+          scrollSyncTarget={scrollSyncTarget}
+          totalDurationSec={totalDurationSec}
+          onPanelScrollSync={handlePanelScrollSync}
+          seekTo={onJumpToTime}
+          seekToSlide={onJumpToSlide}
+          onSaveNotes={onSaveNotes}
+          onOpenSketch={() => setSketchOpen(true)}
+          renderHeader={(extra) => renderModuleHeader("editor", "笔记工作区 // NOTES", extra)}
+        />
+      );
+    }
+    if (modId === "transcript") {
+      return (
+        <TranscriptPanel
+          sessionKey={activeSessionDir ?? undefined}
+          segments={sessionDetail.transcript_segments}
+          slides={sessionDetail.slides}
+          hasVideo={hasVideo}
+          currentTime={currentTime}
+          linkedTimeSec={linkedTimeSec}
+          syncPulse={syncPulse}
+          syncScroll={syncScroll}
+          scrollSyncTarget={scrollSyncTarget}
+          totalDurationSec={totalDurationSec}
+          onPanelScrollSync={handlePanelScrollSync}
+          seekTo={onJumpToTime}
+          onReproofTranscript={onReproofTranscript}
+          onExportSrt={() => onExport("srt")}
+          renderHeader={(extra) => renderModuleHeader("transcript", "互动逐字稿", extra)}
+        />
+      );
+    }
+    if (modId === "video" && hasVideo) {
+      return (
+        <VideoPlayerPanel
+          engineUrl={engineUrl}
+          videoPath={sessionDetail.video_path!}
+          videoRef={videoRef}
+          transcriptSegments={sessionDetail.transcript_segments}
+          setCurrentTime={setCurrentTime}
+          onCaptureSlide={() => onCaptureSlide(videoRef.current?.currentTime ?? 0)}
+          onAskFrame={(imageDataUrl, timeSec) => setAiTarget({ imageDataUrl, timeSec })}
+          renderHeader={() => renderModuleHeader("video", "视频播放")}
+        />
+      );
+    }
+    if (modId === "toolbox") {
+      return (
+        <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
+          {renderModuleHeader("toolbox", "复习闭环 (Quiz / Anki / 番茄钟 / 错题本)")}
+          <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+            <StudyToolboxPanel
+              courseName={activeCourse?.course_name ?? "未分类课程"}
+              mistakes={mistakes}
+              pomoStats={pomoStats}
+              packResult={packResult}
+              costInfo={costInfo}
+              onGenerateStudyPack={onGenerateStudyPack}
+              onRefineNotes={onRefineNotes}
+              onExportEcosystem={onExportEcosystem}
+              onLogPomodoro={onLogPomodoro}
+              onAddMistake={onAddMistake}
+              onDeleteMistake={onDeleteMistake}
+            />
+          </div>
+        </RhinePanelFrame>
+      );
+    }
+    return null;
+  };
+
+  const renderHorizontalRow = (rowKey: string, ids: ModuleId[]) => {
+    const groupKey = `${rowKey}:${ids.join(",")}`;
+    const saved = getValidDefaultLayout(splitLayouts, groupKey, ids);
+    return (
+      <Group
+        key={`${groupKey}:${splitResetTick}`}
+        orientation="horizontal"
+        className="h-full w-full min-h-0 min-w-0"
+        disableCursor={isPluginOn("rhine-fx")}
+        defaultLayout={saved}
+        onLayoutChanged={(layout, meta) => {
+          if (meta.isUserInteraction) {
+            persistSplitLayout(groupKey, meta.requestedLayout ?? layout);
+          }
+        }}
+      >
+        {ids.map((modId, idx) => {
+          const defaultPct =
+            ids.length === 1
+              ? "100%"
+              : ids.length === 2
+                ? idx === 0
+                  ? "45%"
+                  : "55%"
+                : `${Math.floor(100 / ids.length)}%`;
+          return (
+            <React.Fragment key={modId}>
+              <Panel id={modId} defaultSize={defaultPct} minSize="16%" className="min-h-0 min-w-0">
+                <div className="h-full w-full min-h-0 min-w-0 overflow-hidden">
+                  {renderPanelContent(modId)}
+                </div>
+              </Panel>
+              {idx < ids.length - 1 && (
+                <Separator
+                  data-cursor="resize-col"
+                  onDoubleClick={() => resetSplitGroup(groupKey)}
+                  title="拖动调整宽度 · 双击复位"
+                  className="group relative flex w-2.5 shrink-0 cursor-col-resize items-center justify-center bg-transparent focus:outline-none"
+                >
+                  <div className="h-full w-[2px] origin-center scale-y-[0.12] bg-[var(--rl-line-strong)] opacity-75 transition-[transform,background-color,opacity] duration-150 group-hover:scale-y-100 group-hover:bg-[var(--rl-accent)] group-hover:opacity-100 group-data-[separator=active]:scale-y-100 group-data-[separator=active]:bg-[var(--rl-accent)] group-data-[separator=active]:opacity-100" />
+                </Separator>
+              )}
+            </React.Fragment>
+          );
+        })}
+      </Group>
+    );
+  };
+
+  const topRowModules = activeOrderedModules.filter((m) => TOP_ROW_MODULES.has(m));
+  const bottomRowModules = activeOrderedModules.filter((m) => !TOP_ROW_MODULES.has(m));
+  const vertKey = `vert:${topRowModules.length > 0 ? "top" : ""}:${bottomRowModules.length > 0 ? "bot" : ""}`;
+  const vertIds = [
+    ...(topRowModules.length > 0 ? ["row-top"] : []),
+    ...(bottomRowModules.length > 0 ? ["row-bottom"] : []),
+  ];
+  const savedVertLayout = getValidDefaultLayout(splitLayouts, vertKey, vertIds);
 
   return (
     <div className="flex h-full flex-col gap-3">
@@ -475,10 +699,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       />
 
       {sessionDetail && Boolean(activeSessObj?.interrupted || activeSessObj?.meta?.status === "interrupted") && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border border-sky-500/60 bg-sky-500/10 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--rl-info-line)] bg-[var(--rl-info-soft)] px-4 py-2.5 text-xs">
           <div className="space-y-0.5">
             <TechTooltip termKey="session_pause_resume">
-              <div className="font-mono-tech text-[11px] font-bold text-sky-500">
+              <div className="font-mono-tech text-[11px] font-bold text-[var(--rl-info)]">
                 PAUSE // 断点可续跑
               </div>
             </TechTooltip>
@@ -496,7 +720,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   { mode: "full" }
                 )
               }
-              className="shrink-0 border border-sky-500 bg-sky-500 px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-black transition-opacity hover:opacity-90"
+              className="shrink-0 border border-[var(--rl-info)] bg-[var(--rl-info)] px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-[var(--rl-signal-ink)] transition-opacity hover:opacity-90"
             >
               继续处理
             </button>
@@ -505,9 +729,9 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
       )}
 
       {sessionDetail && Boolean(activeSessObj?.skipped_empty || activeSessObj?.meta?.skipped_empty) && (
-        <div className="flex flex-wrap items-center justify-between gap-3 border border-amber-500/60 bg-amber-500/10 px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3 border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-4 py-2.5 text-xs">
           <div className="space-y-0.5">
-            <div className="font-mono-tech text-[11px] font-bold text-amber-500">
+            <div className="font-mono-tech text-[11px] font-bold text-[var(--rl-warn)]">
               SIGNAL // 空课已拦截
             </div>
             <div className="text-[var(--rl-ink)]">
@@ -524,7 +748,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
                   { forceRun: true, mode: "full" }
                 )
               }
-              className="shrink-0 border border-amber-500 bg-amber-500 px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-black transition-opacity hover:opacity-90"
+              className="shrink-0 border border-[var(--rl-warn)] bg-[var(--rl-warn)] px-3.5 py-1.5 font-mono-tech text-[11px] font-bold text-[var(--rl-signal-ink)] transition-opacity hover:opacity-90"
             >
               强制全量解析
             </button>
@@ -536,165 +760,57 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
         <RhinePanelFrame className="p-12 text-center text-sm text-[var(--rl-muted)]">
           请先在“总览控制台”处理一节课程，或在“课程档案”中选择已有课次。
         </RhinePanelFrame>
+      ) : noteExpanded ? (
+        <div className="min-h-0 flex-1 overflow-hidden">{renderPanelContent("editor")}</div>
+      ) : activeOrderedModules.length === 0 ? (
+        <RhinePanelFrame className="p-12 text-center text-sm text-[var(--rl-muted)]">
+          当前已隐藏所有面板，请点击顶部开关重新启用。
+        </RhinePanelFrame>
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-12 gap-4 overflow-y-auto pr-1">
-          {activeOrderedModules.map((modId) => {
-            if (modId === "slides") {
-              return (
-                <div
-                  key="slides"
-                  className={spanClass("slides")}
-                >
-                  <SlidePreviewPanel
-                    engineUrl={engineUrl}
-                    sessionDetail={sessionDetail}
-                    currentTime={currentTime}
-                    linkedSlideIndex={linkedSlideIndex}
-                    syncPulse={syncPulse}
-                    syncScroll={syncScroll}
-                    scrollSyncTarget={scrollSyncTarget}
-                    totalDurationSec={totalDurationSec}
-                    onPanelScrollSync={handlePanelScrollSync}
-                    onSelectSlide={onJumpToSlide}
-                    onReorderSlides={onReorderSlides}
-                    onDeleteSlide={onDeleteSlide}
-                    onEnhanceSlide={onEnhanceSlide}
-                    onImportSlides={onImportSlides}
-                    onMergeSlides={onMergeSlides}
-                    onAskSlide={(slideId, slideLabel) => setAiTarget({ slideId, slideLabel })}
-                    renderHeader={(extra) =>
-                      renderModuleHeader("slides", `PPT 预览 (${sessionDetail.slides.length} 页)`, extra)
-                    }
-                  />
-                </div>
-              );
-            }
-
-            if (modId === "ai") {
-              return (
-                <div
-                  key="ai"
-                  className={spanClass("ai")}
-                >
-                  <AskAiPanel
-                    sessionKey={sessionDetail.session_dir}
-                    aiAnswer={aiAnswer}
-                    askingAi={askingAi}
-                    hasVideo={hasVideo}
-                    aiTarget={aiTarget}
-                    onClearAiTarget={() => setAiTarget(null)}
-                    seekTo={onJumpToTime}
-                    onAskAi={onAskAi}
-                    renderHeader={(extra) => renderModuleHeader("ai", "问 AI（带时间溯源）", extra)}
-                  />
-                </div>
-              );
-            }
-
-            if (modId === "editor") {
-              return (
-                <div
-                  key="editor"
-                  className={spanClass("editor")}
-                >
-                  <NoteEditorPanel
-                    sessionKey={sessionDetail.session_dir}
-                    notesDraft={notesDraft}
-                    setNotesDraft={setNotesDraft}
-                    richNotesEnabled={isPluginOn("rich-notes")}
-                    expanded={noteExpanded}
-                    onToggleExpand={() => setNoteExpanded((v) => !v)}
-                    slides={sessionDetail.slides}
-                    linkedTimeSec={linkedTimeSec}
-                    syncPulse={syncPulse}
-                    syncScroll={syncScroll}
-                    scrollSyncTarget={scrollSyncTarget}
-                    totalDurationSec={totalDurationSec}
-                    onPanelScrollSync={handlePanelScrollSync}
-                    seekTo={onJumpToTime}
-                    seekToSlide={onJumpToSlide}
-                    onSaveNotes={onSaveNotes}
-                    onOpenSketch={() => setSketchOpen(true)}
-                    renderHeader={(extra) => renderModuleHeader("editor", "笔记工作区 // NOTES", extra)}
-                  />
-                </div>
-              );
-            }
-
-            if (modId === "transcript") {
-              return (
-                <div
-                  key="transcript"
-                  className={spanClass("transcript")}
-                >
-                  <TranscriptPanel
-                    segments={sessionDetail.transcript_segments}
-                    slides={sessionDetail.slides}
-                    hasVideo={hasVideo}
-                    currentTime={currentTime}
-                    linkedTimeSec={linkedTimeSec}
-                    syncPulse={syncPulse}
-                    syncScroll={syncScroll}
-                    scrollSyncTarget={scrollSyncTarget}
-                    totalDurationSec={totalDurationSec}
-                    onPanelScrollSync={handlePanelScrollSync}
-                    seekTo={onJumpToTime}
-                    onReproofTranscript={onReproofTranscript}
-                    onExportSrt={() => onExport("srt")}
-                    renderHeader={(extra) => renderModuleHeader("transcript", "互动逐字稿", extra)}
-                  />
-                </div>
-              );
-            }
-
-            if (modId === "video" && hasVideo) {
-              return (
-                <div
-                  key="video"
-                  className={spanClass("video")}
-                >
-                  <VideoPlayerPanel
-                    engineUrl={engineUrl}
-                    videoPath={sessionDetail.video_path!}
-                    videoRef={videoRef}
-                    transcriptSegments={sessionDetail.transcript_segments}
-                    setCurrentTime={setCurrentTime}
-                    onCaptureSlide={() => onCaptureSlide(videoRef.current?.currentTime ?? 0)}
-                    onAskFrame={(imageDataUrl, timeSec) => setAiTarget({ imageDataUrl, timeSec })}
-                    renderHeader={() => renderModuleHeader("video", "视频播放")}
-                  />
-                </div>
-              );
-            }
-
-            if (modId === "toolbox") {
-              return (
-                <div
-                  key="toolbox"
-                  className={spanClass("toolbox")}
-                >
-                  <RhinePanelFrame className="flex min-h-[26vh] flex-col p-4">
-                    {renderModuleHeader("toolbox", "复习闭环 (Quiz / Anki / 番茄钟 / 错题本)")}
-                    <StudyToolboxPanel
-                      courseName={activeCourse?.course_name ?? "未分类课程"}
-                      mistakes={mistakes}
-                      pomoStats={pomoStats}
-                      packResult={packResult}
-                      costInfo={costInfo}
-                      onGenerateStudyPack={onGenerateStudyPack}
-                      onRefineNotes={onRefineNotes}
-                      onExportEcosystem={onExportEcosystem}
-                      onLogPomodoro={onLogPomodoro}
-                      onAddMistake={onAddMistake}
-                      onDeleteMistake={onDeleteMistake}
-                    />
-                  </RhinePanelFrame>
-                </div>
-              );
-            }
-
-            return null;
-          })}
+        <div className="min-h-0 flex-1 overflow-hidden">
+          <Group
+            key={`${vertKey}:${splitResetTick}`}
+            orientation="vertical"
+            className="h-full w-full min-h-0"
+            disableCursor={isPluginOn("rhine-fx")}
+            defaultLayout={savedVertLayout}
+            onLayoutChanged={(layout, meta) => {
+              if (meta.isUserInteraction) {
+                persistSplitLayout(vertKey, meta.requestedLayout ?? layout);
+              }
+            }}
+          >
+            {topRowModules.length > 0 && (
+              <Panel
+                id="row-top"
+                defaultSize={bottomRowModules.length > 0 ? "62%" : "100%"}
+                minSize="22%"
+                className="min-h-0"
+              >
+                {renderHorizontalRow("top", topRowModules)}
+              </Panel>
+            )}
+            {topRowModules.length > 0 && bottomRowModules.length > 0 && (
+              <Separator
+                data-cursor="resize-row"
+                onDoubleClick={() => resetSplitGroup(vertKey)}
+                title="拖动调整上下高度 · 双击复位"
+                className="group relative flex h-2.5 shrink-0 cursor-row-resize items-center justify-center bg-transparent focus:outline-none"
+              >
+                <div className="h-[2px] w-full origin-center scale-x-[0.1] bg-[var(--rl-line-strong)] opacity-75 transition-[transform,background-color,opacity] duration-150 group-hover:scale-x-100 group-hover:bg-[var(--rl-accent)] group-hover:opacity-100 group-data-[separator=active]:scale-x-100 group-data-[separator=active]:bg-[var(--rl-accent)] group-data-[separator=active]:opacity-100" />
+              </Separator>
+            )}
+            {bottomRowModules.length > 0 && (
+              <Panel
+                id="row-bottom"
+                defaultSize={topRowModules.length > 0 ? "38%" : "100%"}
+                minSize="18%"
+                className="min-h-0"
+              >
+                {renderHorizontalRow("bot", bottomRowModules)}
+              </Panel>
+            )}
+          </Group>
         </div>
       )}
       {sketchOpen && (

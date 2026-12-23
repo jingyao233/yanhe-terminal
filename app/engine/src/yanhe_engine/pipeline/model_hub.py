@@ -13,6 +13,8 @@ from typing import Any, Callable
 
 from yanhe_engine.kernel.cancel import check_cancelled
 from yanhe_engine.kernel.config import LlmPolicyConfig
+from yanhe_engine.pipeline.llm_exam_prep import ExamPrepLlmMixin
+from yanhe_engine.pipeline.llm_qbank import QbankLlmMixin
 from yanhe_engine.pipeline.transcript_polish import (
     align_proofread_output,
     build_windows,
@@ -33,6 +35,21 @@ _PRESET_PROMPTS = {
     "code": "【风格：实验代码】聚焦算法流程、数据结构、实验步骤、关键代码/伪代码、时间空间复杂度与工程避坑细节。",
 }
 
+_SOURCE_FOCUS_PROMPTS = {
+    "balanced": "",
+    "speech": (
+        "【素材侧重：口述为主】本课核心干货主要在老师的口头讲述中，PPT 仅作提纲骨架与原文核对：\n"
+        "- 每个知识点小节必须优先完整提炼口述里的三类必留内容：①**老师讲述主线与论证逻辑**；②**课堂案例、判例与推演过程**；③**老师的个人判断、评价与重点强调**（不要把这些当成“口语铺垫”砍掉）；\n"
+        "- 课件原文只用来**核对法条/定义/专有名词/年份/人名**，严禁整段搬运未在口述中展开的课件背景文字；\n"
+        "- 锚点规则：`[MM:SS]` 必写，`[PPT_X]` 仅在该小节确实引用当页核心信息时选附；纯口述展开或全课极少翻页时，只写 `[MM:SS]`，严禁反复机械贴 `[PPT_1]`。"
+    ),
+    "slides": (
+        "【素材侧重：课件为主】本课核心知识密度集中在 PPT 公式、定义、图表与例题中：\n"
+        "- 优先完整覆盖每页 PPT 的正式定义、公式条件、对比表格与作图/推导要点；\n"
+        "- 老师口述用于补充理解直觉、易错提醒与解题技巧，并保持 `[MM:SS] [PPT_X]` 锚点准确对应。"
+    ),
+}
+
 # Provider-specific switches that suppress chain-of-thought tokens.  Reasoning models otherwise
 # burn the whole max_tokens budget on `reasoning_content` and return an EMPTY `content`,
 # which used to make every proofreading batch silently fall back to the raw ASR text.
@@ -44,12 +61,19 @@ from yanhe_engine.pipeline.note_chunks import (
     anchors_monotonic,
     calibrate_slide_anchors,
     clean_note_markdown,
+    extract_compact_skeleton,
+    filter_noise_skeleton_sections,
+    find_missing_skeleton_topics,
+    merge_sec2_subsections,
     normalize_note_structure,
+    renumber_compact_sections,
     renumber_note_h2_headings,
     reorder_chapters_monotonic,
     repair_all_anchor_inversions,
     repair_minor_anchor_inversions,
+    sanitize_compact_quiz,
     sanitize_fallback_chunk,
+    split_skeleton_groups,
 )
 
 # Consecutive transcript spans that no slide window covers (page switches, Q&A, trailing summary)
@@ -175,7 +199,7 @@ def _is_param_rejection(exc: Exception) -> bool:
     )
 
 
-class UnifiedModelHub:
+class UnifiedModelHub(ExamPrepLlmMixin, QbankLlmMixin):
     """Centralized OpenAI-compatible client with token-saving minimal context & local fallbacks."""
 
     def __init__(
@@ -349,11 +373,12 @@ class UnifiedModelHub:
         cont_count = 0
         while finish_reason == "length" and cont_count < max_continuations:
             cont_count += 1
-            tail = assembled[-500:]
+            tail = assembled[-900:]
             cont_user = (
-                f"{user}\n\n"
-                f"【已生成末尾片段（请从这里紧接着继续写，不要重复前面已写过的内容，直到全部写完）】：\n"
-                f"{tail}"
+                "你刚才的 Markdown 输出因长度限制被截断。请**紧接着下方末尾片段的最后一个字符继续往下写**，"
+                "补完剩余章节并正确闭合所有代码块（如 ```）。\n"
+                "【绝对禁令】：严禁从头重写、严禁重复输出前面已经写过的 `## 1`、`## 2`、`## 3` 等章节或小节！\n\n"
+                f"【已生成末尾片段（从此处紧接着续写）】：\n{tail}"
             )
             try:
                 more, finish_reason = self._chat_once(
@@ -368,6 +393,16 @@ class UnifiedModelHub:
                 break
             if not more or more in assembled[-800:]:
                 break
+            # If the model ignored continuation and restarted from an already-emitted H2/H3 heading, abort continuation
+            first_heading_m = re.search(r"(?m)^(#{2,3}\s+.+)$", more[:400])
+            if first_heading_m:
+                h_norm = re.sub(r"\s+", "", first_heading_m.group(1)).lower()
+                existing_headings = {
+                    re.sub(r"\s+", "", h).lower()
+                    for h in re.findall(r"(?m)^#{2,3}\s+.+$", assembled)
+                }
+                if h_norm in existing_headings:
+                    break
             assembled = assembled.rstrip() + "\n" + more.lstrip()
         return assembled
 
@@ -642,14 +677,32 @@ class UnifiedModelHub:
         """Generate a concise content-first primary title (without mixing week/period)."""
         if not (self.is_ready and self.policy.enable_ai_title):
             return fallback_title
-        ocr_sample = "\n".join(t[:200] for t in ocr_texts[:8] if t.strip())
-        speech_sample = " ".join(transcript_snippets[:15])[:1200]
+        non_empty_ocr = [t.strip() for t in ocr_texts if t and t.strip()]
+        non_empty_speech = [s.strip() for s in transcript_snippets if s and s.strip()]
+
+        def _sample_even(items: list[str], limit: int) -> list[str]:
+            if len(items) <= limit:
+                return items
+            step = (len(items) - 1) / max(1, limit - 1)
+            picked: list[str] = []
+            seen: set[int] = set()
+            for i in range(limit):
+                idx = min(len(items) - 1, int(round(i * step)))
+                if idx not in seen:
+                    seen.add(idx)
+                    picked.append(items[idx])
+            return picked
+
+        sampled_ocr = _sample_even(non_empty_ocr, 10)
+        sampled_speech = _sample_even(non_empty_speech, 24)
+        ocr_sample = "\n".join(t[:180] for t in sampled_ocr)
+        speech_sample = " ".join(sampled_speech)[:1800]
         if not ocr_sample and not speech_sample:
             return fallback_title
         try:
             raw = self._chat(
-                "你是课程标题归纳助手。根据课件和讲解内容，提炼一个 6~16 个字的纯课程内容标题（如“组合体读图与几何体”或“行列式性质与初等变换”）。严禁包含周次、星期、节次或书名号。",
-                f"课件片段：\n{ocr_sample}\n\n讲解片段：\n{speech_sample}",
+                "你是课程标题归纳助手。以下是从全课开头、中段、结尾均匀抽样的课件与讲解内容，请综合全课主线提炼一个 6~16 个字的纯课程内容标题（如“组合体读图与几何体”或“行列式性质与初等变换”）。严禁只看开头片面概括，严禁包含周次、星期、节次或书名号。",
+                f"课件片段（全课均匀抽样）：\n{ocr_sample}\n\n讲解片段（全课均匀抽样）：\n{speech_sample}",
                 max_tokens=60,
             )
             cleaned = re.sub(r'[《》"“”\n\r]+', "", raw).strip("。；; ")
@@ -670,6 +723,8 @@ class UnifiedModelHub:
         slides: list[dict[str, Any]],
         cleaned_segments: list[dict[str, Any]],
         max_chars_per_chunk: int = 5000,
+        *,
+        source_focus: str = "balanced",
     ) -> list[str]:
         """Pack the lecture along ONE timeline: the transcript is the spine, PPT pages are labels.
 
@@ -775,12 +830,27 @@ class UnifiedModelHub:
                 suffix = "" if page_part[slide_idx] == 1 else f"（续{page_part[slide_idx]}）"
                 revisit = "（回看）" if page_seen[slide_idx] > 1 and page_part[slide_idx] == 1 else ""
                 head = f"[PPT_{slide_idx + 1}] [{own_ts}]{revisit}{suffix}"
-                if ocr:
-                    head += f"\n课件内容：{ocr}"
+                body = "\n".join(f"[{self._fmt_mmss(t)}] {x}" for t, x in block["items"])
+                if source_focus == "speech":
+                    # 口述为主模式：讲解实录置前作为正文主料；完整保留 PPT 原文放后作核对（绝不截断法条/定义）。
+                    if body and ocr:
+                        block_text = (
+                            f"[{own_ts}]{revisit}{suffix} [PPT_{slide_idx + 1}]\n"
+                            f"讲解实录：\n{body}\n"
+                            f"【课件原文参考】（仅用于核对法条/定义/专有名词/年份，勿整段照抄）：{ocr}"
+                        )
+                    elif body:
+                        block_text = f"[{own_ts}]{revisit}{suffix} [PPT_{slide_idx + 1}]\n讲解实录：\n{body}"
+                    else:
+                        block_text = f"{head}\n【课件原文参考】：{ocr}" if ocr else head
+                else:
+                    if ocr:
+                        head += f"\n课件内容：{ocr}"
+                    block_text = f"{head}\n讲解实录：\n{body}" if body else head
             else:
                 head = f"[纯语音讲解] [{own_ts}]"
-            body = "\n".join(f"[{self._fmt_mmss(t)}] {x}" for t, x in block["items"])
-            block_text = f"{head}\n讲解实录：\n{body}" if body else head
+                body = "\n".join(f"[{self._fmt_mmss(t)}] {x}" for t, x in block["items"])
+                block_text = f"{head}\n讲解实录：\n{body}" if body else head
             if cur_chunk and cur_chars + len(block_text) + 2 > max_chars_per_chunk:
                 chunks.append("\n\n".join(cur_chunk))
                 cur_chunk = [block_text]
@@ -809,9 +879,23 @@ class UnifiedModelHub:
             return None
 
         preset_guide = _PRESET_PROMPTS.get(self.policy.note_preset, _PRESET_PROMPTS["detailed"])
-        chunks = self._build_lecture_time_chunks(slides, cleaned_segments, max_chars_per_chunk=5000)
+        source_focus = str(getattr(self.policy, "note_source_focus", "balanced") or "balanced")
+        focus_guide = _SOURCE_FOCUS_PROMPTS.get(source_focus, "")
+        focus_block = f"\n{focus_guide}" if focus_guide else ""
+        chunks = self._build_lecture_time_chunks(
+            slides,
+            cleaned_segments,
+            max_chars_per_chunk=5000,
+            source_focus=source_focus,
+        )
         if not chunks:
             return None
+
+        anchor_rule_line = (
+            "6. 真实锚点克制排版（防刷屏与防幻觉）：只在每个**知识点小节（`###` 小节或完整段落）最末尾**附带至多 1 组锚点，`[MM:SS]` 必写，`[PPT_X]` 仅在该小节确实引用/对应当页 PPT 核心信息时选附（纯口述展开只写 `[MM:SS]`，不要加反引号）；**严禁凭空捏造或猜测不存在的时间戳与页码**；\n"
+            if source_focus == "speech"
+            else "6. 真实双锚点克制排版（防刷屏与防幻觉）：只在每个**知识点小节（`###` 小节或完整段落）最末尾**附带至多 1 组锚点（严禁每条细碎列表都重复贴戳，也不要插在句子中间），严格按 `[MM:SS] [PPT_X]` 顺序排列（不要加反引号，纯语音段只写 `[MM:SS]`）；**严禁凭空捏造或猜测不存在的时间戳与页码**；\n"
+        )
 
         wechat_style_rules = (
             "排版、可视化与重点分层硬性规范：\n"
@@ -826,10 +910,10 @@ class UnifiedModelHub:
             "   - 数据对比或函数趋势用 ```echarts 代码块（合法 JSON 配置）；\n"
             "   - 若课程涉及傅里叶叠加(`fourier`)、阻尼振动(`damped`)或正态分布(`normal`)，可配 ```interactive 代码块（如 `{\"type\":\"fourier\",\"title\":\"...\"}`）；\n"
             "   - 若课程涉及三维曲面(`surface`)、空间向量(`vectors`)、轨道(`orbit`)或齿轮机构(`gear`)，可配 ```3d 代码块（如 `{\"type\":\"vectors\",\"title\":\"...\"}`）；\n"
-            "6. 真实双锚点克制排版（防刷屏与防幻觉）：只在每个**知识点小节（`###` 小节或完整段落）最末尾**附带至多 1 组锚点（严禁每条细碎列表都重复贴戳，也不要插在句子中间），严格按 `[MM:SS] [PPT_X]` 顺序排列（不要加反引号，纯语音段只写 `[MM:SS]`）；**严禁凭空捏造或猜测不存在的时间戳与页码**；\n"
+            + anchor_rule_line +
             "7. 同时间段 PPT 与口述交叉印证联想：主动将同一时间段 PPT 出现的核心术语/英文缩写/公式名，与老师口头讲述的原理、直觉比喻或简略提及的内容做交叉印证与知识点联想串联（例如补全中英文术语对照、把口头直觉对应到 PPT 正式概念），同时纠正残余近音口误。"
         )
-        system = f"你是大学课程结构化与可视化笔记专家。{preset_guide}\n{wechat_style_rules}"
+        system = f"你是大学课程结构化与可视化笔记专家。{preset_guide}{focus_block}\n{wechat_style_rules}"
 
         if len(chunks) == 1:
             if progress:
@@ -848,16 +932,27 @@ class UnifiedModelHub:
             except Exception:
                 return None
 
+        is_exam_preset = self.policy.note_preset == "exam"
+        completeness_rule_map = (
+            "- 优先提炼高频考点、必背结论、对比表格与核心公式，**主动砍掉课堂举例与口语铺垫**；\n"
+            if is_exam_preset
+            else "- 逻辑复杂的概念或过程可配 1 个简明 ```mermaid 流程图，**不得遗漏任何知识点或末尾总结**；\n"
+        )
+        anchor_rule_map = (
+            "- 只在每个**知识点段落或小节末尾**附上 1 组真实锚点：`[MM:SS]` 必写，`[PPT_X]` 仅在该段确实引用当页核心信息时选附（严禁每条列表或纯口述段反复贴 `[PPT_1]`）。"
+            if source_focus == "speech"
+            else "- 只在每个**知识点段落或小节末尾**附上 1 组真实锚点（不要每条列表都重复贴戳），固定格式 `[MM:SS] [PPT_X]`，严禁编造时间戳。"
+        )
         map_system = (
-            f"你是大学课堂笔记分块提炼助手。请严格遵循以下输出风格：{preset_guide}\n"
+            f"你是大学课堂笔记分块提炼助手。请严格遵循以下输出风格：{preset_guide}{focus_block}\n"
             "请将本时间段的 PPT 与讲解实录提炼为重点清晰、层次分明的 Markdown 要点：\n"
             "- 过滤纯生活琐事与口头禅，突出核心定义、推导步骤、对比关系与课堂案例点睛；\n"
             "- **同时间段交叉印证与联想**：将同一时间段 PPT 上的关键术语/公式与老师口述的直觉解释、案例或略讲点串联起来，顺带修正口述中可能残留的近音误识；\n"
             "- 核心概念用 `**加粗**`，推导步骤用 `1. 2. 3.`，易混概念用 Markdown 表格，考点提醒用 `> [!IMPORTANT]`，公式用标准 LaTeX；\n"
-            "- 逻辑复杂的概念或过程可配 1 个简明 ```mermaid 流程图，**不得遗漏任何知识点或末尾总结**；\n"
+            + completeness_rule_map +
             "- **严格按时间先后顺序组织**：本段内容一律按 `[MM:SS]` 由小到大排列，严禁把靠后的时间点提到前面；\n"
             "- 段首标注 `（回看）` 的，表示老师翻回旧页重讲：照常整理，但在该小节标题后也加 `（回看）`，方便区分同一页讲了两次；\n"
-            "- 只在每个**知识点段落或小节末尾**附上 1 组真实锚点（不要每条列表都重复贴戳），固定格式 `[MM:SS] [PPT_X]`，严禁编造时间戳。"
+            + anchor_rule_map
         )
         total_chunks = len(chunks)
         chapter_groups = [list(range(i, min(i + 2, total_chunks))) for i in range(0, total_chunks, 2)]
@@ -940,12 +1035,21 @@ class UnifiedModelHub:
             return None
 
         # Refine each 2-chunk section independently so long lectures (60~150 min) never hit one single max_tokens wall
+        completeness_rule_ch = (
+            "- 高度凝练，仅保留核心结论、对比表、公式前提与高频考点，只在每个**小节末尾**附带 1 组真实锚点；\n"
+            if is_exam_preset
+            else (
+                "- 完整保留本段全部知识点、老师口述的案例与论证链条，只在每个**知识点小节或完整段落最末尾**附带 1 组真实锚点（`[MM:SS]` 必写，`[PPT_X]` 仅在确实对应当页核心信息时选附，严禁纯口述段机械贴 `[PPT_X]`）；\n"
+                if source_focus == "speech"
+                else "- 完整保留本段全部知识点、推导过程，只在每个**知识点小节或完整段落最末尾**附带 1 组真实锚点（固定格式 `[MM:SS] [PPT_X]`，不要每行重复贴戳、不要加反引号），严禁删减后半段或捏造时间戳；\n"
+            )
+        )
         chapter_system = (
-            f"你是大学课程章节笔记整理专家。{preset_guide}\n"
+            f"你是大学课程章节笔记整理专家。{preset_guide}{focus_block}\n"
             "请将本时间段的提炼要点整理成排版精美、层次分明的 Markdown 章节（使用 `##` 二级标题和 `###` 三级标题）：\n"
             "- 重点分级：核心结论用 `**加粗**`，推导步骤用 `1. 2. 3.`，易混概念整理成 Markdown 对比表格，重要考点用 `> [!IMPORTANT]`，公式用标准 LaTeX；\n"
             "- 若本节有清晰流程、结构对比或符合数理模型（`fourier`/`damped`/`normal`、`surface`/`vectors`/`orbit`/`gear`），可精准配 1 个 ```mermaid / ```echarts / ```interactive / ```3d 可视化块（切忌滥用）；\n"
-            "- 完整保留本段全部知识点、推导过程，只在每个**知识点小节或完整段落最末尾**附带 1 组真实锚点（固定格式 `[MM:SS] [PPT_X]`，不要每行重复贴戳、不要加反引号），严禁删减后半段或捏造时间戳；\n"
+            + completeness_rule_ch +
             "- **时间轴严格递增**：各小节必须按 `[MM:SS]` 从小到大排列，靠后的时间点绝不能出现在前面；同一时间戳不要重复贴，也不要把前面时间段的语音补到本章末尾；\n"
             "- **不许重复与空泛标题**：同一个知识点（如“压力角”“机构拆分”）在本章只保留一处，内容合并进同一小节，不要换个标题再写一遍；严禁使用「核心思想」「课堂讲解要点」「核心定义」等空泛小标题，必须带上具体知识点名称；\n"
             "- 原文里带 `（回看）` 标记的小节，整理后继续保留该标记；\n"
@@ -1258,3 +1362,4 @@ class UnifiedModelHub:
             except Exception:
                 continue
         return cleaned
+

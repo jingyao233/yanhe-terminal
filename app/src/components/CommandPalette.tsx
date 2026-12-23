@@ -70,7 +70,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, a
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
-          className="fixed inset-0 z-[9990] flex items-start justify-center bg-black/50 pt-[12vh] backdrop-blur-sm"
+          className="fixed inset-0 z-[9990] flex items-start justify-center bg-[var(--rl-overlay)] pt-[12vh] backdrop-blur-sm"
           onClick={onClose}
         >
           <motion.div
@@ -82,7 +82,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, a
             onClick={(e) => e.stopPropagation()}
             onKeyDown={handleKeyDown}
           >
-            <RhinePanelFrame className="overflow-hidden border-[var(--rl-line-strong)] bg-[var(--rl-surface)] shadow-[0_24px_64px_var(--rl-shadow)]">
+            <RhinePanelFrame className="rl-modal-shadow overflow-hidden border-[var(--rl-line-strong)] bg-[var(--rl-surface)]">
           <div className="flex items-center justify-between border-b border-[var(--rl-line)] bg-[var(--rl-surface-soft)] px-4 py-1.5 font-mono-tech text-[10px] tracking-[0.14em] text-[var(--rl-accent)]">
             <span>CMD // RHINE_COMMAND_PALETTE</span>
             <span>{filtered.length} TARGETS</span>
@@ -103,7 +103,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({ open, onClose, a
           <div className="max-h-[52vh] overflow-y-auto p-1.5">
             {filtered.length === 0 ? (
               <div className="py-8 text-center font-mono-tech text-xs text-[var(--rl-muted)]">
-                NO MATCHING COMMANDS
+                EMPTY // 无匹配命令
               </div>
             ) : (
               filtered.map((item, idx) => (

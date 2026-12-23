@@ -1,0 +1,11 @@
+{
+  "rule-check-on-stop": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "..\\app\\engine\\.venv\\Scripts\\python.exe ..\\tests\\check_rules.py --hook-stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

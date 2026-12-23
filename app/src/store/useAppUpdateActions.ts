@@ -14,14 +14,14 @@ export function createAppUpdateActions(params: {
     branchOverride?: string,
     mirrorOverride?: string,
     silent = false
-  ) => {
+  ): Promise<boolean> => {
     const repo = (repoOverride ?? config?.update?.repo ?? "").trim();
     const branch = (branchOverride ?? config?.update?.branch ?? "main").trim() || "main";
     const mirror = (
       mirrorOverride ??
       config?.update?.mirror_prefix ??
       localStorage.getItem("yanhe_update_mirror") ??
-      ""
+      "auto"
     ).trim();
 
     if (!silent) {
@@ -40,7 +40,7 @@ export function createAppUpdateActions(params: {
           repo || undefined,
           mirror || undefined
         );
-        if (silent && !res.ok) return;
+        if (silent && !res.ok) return false;
         setAppUpdate((prev) => ({
           ...prev,
           localVersion: res.local_version || prev.localVersion,
@@ -52,7 +52,7 @@ export function createAppUpdateActions(params: {
           downloadUrl: "",
           message: res.message || "检查完成",
         }));
-        return;
+        return Boolean(res.ok);
       }
 
       const qs = new URLSearchParams();
@@ -64,7 +64,7 @@ export function createAppUpdateActions(params: {
       if (!res.ok) {
         throw new Error(data?.detail || `检查更新失败（状态码 ${res.status}）`);
       }
-      if (silent && !data.ok) return;
+      if (silent && !data.ok) return false;
       setAppUpdate((prev) => ({
         ...prev,
         localVersion: data.local_version || prev.localVersion,
@@ -75,13 +75,15 @@ export function createAppUpdateActions(params: {
         downloadUrl: data.download_url || "",
         message: data.message || "检查完成",
       }));
+      return Boolean(data.ok);
     } catch (err) {
-      if (silent) return;
+      if (silent) return false;
       setAppUpdate((prev) => ({
         ...prev,
         status: "error",
         message: toFriendlyError(err, "检查更新失败，请确认网络或仓库配置"),
       }));
+      return false;
     }
   };
 

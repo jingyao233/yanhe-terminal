@@ -162,7 +162,7 @@ def create_library_backup(root: Path, include_media: bool = False) -> dict[str, 
             if not p.is_file():
                 continue
             rel = p.relative_to(root)
-            if rel.parts and rel.parts[0] in {"_models", "_backups"}:
+            if rel.parts and rel.parts[0] in {"_models", "_backups", "_runtime"}:
                 continue
             if not include_media and p.suffix.lower() in {".mp4", ".mkv", ".wav", ".mp3", ".m4a"}:
                 continue

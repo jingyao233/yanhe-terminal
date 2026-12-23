@@ -128,7 +128,8 @@ def _probe_hardware_uncached(
             notes="已按配置强制使用 CPU 模式",
         )
 
-    if (policy in ("auto", "cuda")) and (torch_cuda or "CUDAExecutionProvider" in onnx_providers or pack_cuda):
+    pack_cuda_usable = bool(pack_cuda and nvidia_info is not None)
+    if (policy in ("auto", "cuda")) and (torch_cuda or "CUDAExecutionProvider" in onnx_providers or pack_cuda_usable):
         name = torch_device_name or (nvidia_info[0] if nvidia_info else "NVIDIA CUDA GPU")
         vram = nvidia_info[1] if nvidia_info else None
         return GpuStatus(
@@ -138,8 +139,9 @@ def _probe_hardware_uncached(
             vram_mb=vram,
             torch_cuda=torch_cuda,
             onnx_providers=onnx_providers,
-            notes="CUDA 硬件加速已就绪（来源：加速包）" if pack_cuda and not torch_cuda else "CUDA 硬件加速已就绪",
+            notes="CUDA 硬件加速已就绪（来源：加速包）" if pack_cuda_usable and not torch_cuda else "CUDA 硬件加速已就绪",
         )
+    pack_note = "（已检测到 CUDA 加速包，但未检测到真实 NVIDIA 显卡，已自动降级）" if pack_cuda and nvidia_info is None else ""
 
     if (policy in ("auto", "directml")) and "DmlExecutionProvider" in onnx_providers:
         name = nvidia_info[0] if nvidia_info else "DirectML GPU"
@@ -151,7 +153,7 @@ def _probe_hardware_uncached(
             vram_mb=vram,
             torch_cuda=torch_cuda,
             onnx_providers=onnx_providers,
-            notes="DirectML 硬件加速已就绪",
+            notes=f"DirectML 硬件加速已就绪{pack_note}",
         )
 
     if policy == "auto" and torch_mps:
@@ -183,5 +185,5 @@ def _probe_hardware_uncached(
         vram_mb=None,
         torch_cuda=torch_cuda,
         onnx_providers=onnx_providers,
-        notes="未检测到可用 GPU 加速后端，已自动回退至 CPU",
+        notes=f"未检测到可用 GPU 加速后端，已自动回退至 CPU{pack_note}",
     )

@@ -42,7 +42,7 @@ def detect_conflicts(items: list[ScheduleItem]) -> list[tuple[str, str]]:
     conflicts: list[tuple[str, str]] = []
     by_date: dict[str, list[ScheduleItem]] = {}
     for it in items:
-        if not it.confirmed or not str(it.date or "").strip():
+        if it.done or not it.confirmed or not str(it.date or "").strip():
             continue
         by_date.setdefault(it.date, []).append(it)
 
@@ -77,8 +77,13 @@ _DATE_FULL_RE = re.compile(r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")
 _DATE_MD_RE = re.compile(r"(?<!\d)(\d{1,2})[月./-](\d{1,2})日?(?!\d)")
 
 
-def _extract_date_from_text(text: str, *, default_year: int | None = None) -> str:
-    """Extract YYYY-MM-DD date if explicitly mentioned in text; otherwise return ''."""
+def _extract_date_from_text(
+    text: str,
+    *,
+    default_year: int | None = None,
+    reference_date: datetime | None = None,
+) -> str:
+    """Extract YYYY-MM-DD date if explicitly mentioned in text; roll month/day across New Year when needed."""
     m = _DATE_FULL_RE.search(text or "")
     if m:
         y, mo, d = int(m.group(1)), int(m.group(2)), int(m.group(3))
@@ -88,7 +93,15 @@ def _extract_date_from_text(text: str, *, default_year: int | None = None) -> st
     if m2:
         mo, d = int(m2.group(1)), int(m2.group(2))
         if 1 <= mo <= 12 and 1 <= d <= 31:
-            year = default_year or datetime.now().year
+            ref = reference_date or datetime.now()
+            year = default_year if default_year is not None else ref.year
+            if default_year is None:
+                try:
+                    cand = datetime(year, mo, d).date()
+                    if (ref.date() - cand).days > 60:
+                        year += 1
+                except ValueError:
+                    pass
             return f"{year:04d}-{mo:02d}-{d:02d}"
     return ""
 

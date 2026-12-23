@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Camera, Sparkles } from "lucide-react";
+import { Camera, Check, Sparkles } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 
@@ -56,7 +56,7 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
   };
 
   return (
-    <RhinePanelFrame className="flex h-[54vh] flex-col p-4">
+    <RhinePanelFrame className="flex h-full min-h-0 flex-col p-4">
       {renderHeader()}
       <div className="min-h-0 flex-1 overflow-hidden border border-[var(--rl-line)] bg-[var(--rl-signal)]">
         <video
@@ -103,13 +103,14 @@ export const VideoPlayerPanel: React.FC<VideoPlayerPanelProps> = ({
           <TechTooltip termKey="skip_silence">
             <button
               onClick={() => setSkipSilence((v) => !v)}
-              className={`ml-1 border px-2 py-0.5 text-[11px] transition-colors ${
+              className={`ml-1 inline-flex items-center gap-1 border px-2 py-0.5 text-[11px] transition-colors ${
                 skipSilence
                   ? "border-[var(--rl-accent)] bg-[var(--rl-accent-soft)] font-semibold text-[var(--rl-accent)]"
                   : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-muted)]"
               }`}
             >
-              {skipSilence ? "✓ 跳过静音" : "跳过静音"}
+              {skipSilence && <Check className="h-3 w-3 shrink-0" />}
+              跳过静音
             </button>
           </TechTooltip>
         </div>

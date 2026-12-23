@@ -393,3 +393,4 @@ def api_save_slide_annotation(body: dict[str, Any]) -> dict[str, Any]:
         current.pop(slide_id, None)
     ann_file.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
     return {"status": "saved", "slide_id": slide_id, "count": len(current)}
+

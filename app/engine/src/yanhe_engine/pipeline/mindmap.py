@@ -201,6 +201,36 @@ def _build_structural_session_mindmap(root_title: str, md: str) -> dict[str, Any
     return root
 
 
+def _compress_notes_for_mindmap(md: str, *, max_chars: int = 36000) -> str:
+    """Keep full coverage of long notes by condensing sections instead of truncating at 12k."""
+    text = (md or "").strip()
+    if len(text) <= max_chars:
+        return text
+    sections = re.split(r"(?m)(?=^#{1,3}\s+)", text)
+    if len(sections) <= 1:
+        half = max_chars // 2
+        return text[:half] + "\n\n...（中段略）...\n\n" + text[-half:]
+    per_sec = max(220, max_chars // max(1, len(sections)))
+    chunks: list[str] = []
+    for sec in sections:
+        s = sec.strip()
+        if not s:
+            continue
+        if len(s) <= per_sec:
+            chunks.append(s)
+            continue
+        lines = [ln.strip() for ln in s.splitlines() if ln.strip()]
+        kept = [lines[0]]
+        for ln in lines[1:]:
+            if ln.startswith(("#", "- ", "* ", "> ", "$$")) or "**" in ln or "公式" in ln or "结论" in ln or "易错" in ln:
+                kept.append(ln)
+        condensed = "\n".join(kept)
+        if len(condensed) > per_sec:
+            condensed = condensed[:per_sec] + "…"
+        chunks.append(condensed)
+    return "\n\n".join(chunks)[:max_chars]
+
+
 def build_session_mindmap(
     session_dir: Path,
     notes_markdown: str | None = None,
@@ -238,7 +268,7 @@ def build_session_mindmap(
                 "3. **考点标签与跨分支关联**：关键节点可附 `\"badge\"`（仅限 `\"考点\"` / `\"公式\"` / `\"易错\"` / `\"推导\"` 之一，克制标注）；根节点可附 `\"arrows\"` 表示跨分支逻辑关联（如 `[{\"from_name\": \"节点A\", \"to_name\": \"节点B\", \"label\": \"决定/对比\"}]`，最多 4 条）；\n"
                 "4. 结构限制：JSON 格式 `{\"name\": \"课次主题\", \"children\": [...], \"arrows\": [...]}`，深度 3~4 层，一级主干 3~6 个，每支下 2~5 个干货节点（单节点不超过 28 字）。"
             )
-            user = f"课程主题：{root_title}\n\n笔记内容：\n{md[:12000]}"
+            user = f"课程主题：{root_title}\n\n笔记内容：\n{_compress_notes_for_mindmap(md, max_chars=36000)}"
             raw = hub._chat(system, user, max_tokens=2200, retries=1)
             cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", (raw or "").strip(), flags=re.IGNORECASE)
             m = re.search(r"\{[\s\S]*\}", cleaned)

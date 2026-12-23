@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { ChevronDown, FileVideo, Globe, ListChecks, Play, ShieldCheck } from "lucide-react";
-import { RhineCheckbox, RhinePanelFrame, RhineReticle, RhineRollingDigits } from "../RhineDecorations";
+import { RhineCheckbox, RhinePanelFrame, RhineReticle, RhineRollingDigits, RhineSelect } from "../RhineDecorations";
 import { TechTooltip } from "../TechTooltip";
 import { TelemetryProgressPanel, type TelemetryEvent } from "../TelemetryProgressPanel";
 import type { PipelineStepOptions, SourceMode, Tier } from "../../store/useStudioStore";
@@ -24,6 +24,9 @@ interface OverviewConsoleProps {
   handleInspectYanhe: () => void;
   handleRunPipeline: () => void;
   running: boolean;
+  pendingJobsCount?: number;
+  pendingJobLabels?: string[];
+  onClearPendingJobs?: () => void;
   batchSubMode: "course" | "ids";
   setBatchSubMode: (m: "course" | "ids") => void;
   courseIdInput: string;
@@ -36,6 +39,9 @@ interface OverviewConsoleProps {
   isSessionArchived: (courseName: string, sessionTitle: string, sessionId?: string) => boolean;
   pipelineOptions: PipelineStepOptions;
   setPipelineOptions: React.Dispatch<React.SetStateAction<PipelineStepOptions>>;
+  notePreset?: string;
+  noteSourceFocus?: string;
+  onUpdateNoteOptions?: (patch: { notePreset?: string; noteSourceFocus?: string }) => void;
   rawSessionIdsText: string;
   setRawSessionIdsText: (v: string) => void;
   parsedManualIds: string[];
@@ -75,6 +81,9 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
   handleInspectYanhe,
   handleRunPipeline,
   running,
+  pendingJobsCount = 0,
+  pendingJobLabels = [],
+  onClearPendingJobs,
   batchSubMode,
   setBatchSubMode,
   courseIdInput,
@@ -87,6 +96,9 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
   isSessionArchived,
   pipelineOptions,
   setPipelineOptions,
+  notePreset = "detailed",
+  noteSourceFocus = "balanced",
+  onUpdateNoteOptions,
   rawSessionIdsText,
   setRawSessionIdsText,
   parsedManualIds,
@@ -102,7 +114,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
   progress,
   progressHistory,
   taskStartedAt,
-  engineUrl = "http://127.0.0.1:8765",
+  engineUrl = "http://127.0.0.1:18765",
   onOpenSession,
 }) => {
   const enterTransition = (delay: number) =>
@@ -323,7 +335,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
           </div>
           <div className="mt-4 flex items-center gap-2.5">
             <span className={`h-1.5 w-1.5 shrink-0 bg-[var(--rl-accent)] ${motionDecor ? "rhine-breathe" : ""}`} />
-            <div className="rhine-hazard-light rhine-header-rail h-1 flex-1" />
+            <div className="h-[1px] flex-1 bg-[var(--rl-line-strong)]/60" />
             <span className="shrink-0 font-mono-tech text-[9px] tracking-[0.18em] text-[var(--rl-muted)]">
               SYNC // READY
             </span>
@@ -525,17 +537,6 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
               </div>
 
               {renderOptionalImportDropdown("导入老师课件（可选，跳过视频抽帧）", "导入本地逐字稿（可选，免重复转写）")}
-
-              <div className="flex justify-end pt-1">
-                <button
-                  onClick={handleRunPipeline}
-                  disabled={running}
-                  className="rhine-chamfer-sm rhine-cta-sheen flex items-center gap-2 bg-[var(--rl-signal)] px-6 py-2.5 font-mono-tech text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)] disabled:opacity-45"
-                >
-                  <Play className="h-4 w-4 fill-current" />
-                  {running ? "处理中..." : "拉流并执行处理"}
-                </button>
-              </div>
             </div>
           )}
 
@@ -627,28 +628,6 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                   className="w-full border border-[var(--rl-line)] bg-[var(--rl-field)] p-3 font-mono-tech text-xs text-[var(--rl-ink)] focus:border-[var(--rl-accent)] focus:outline-none"
                 />
               )}
-
-              <div className="flex items-center justify-between">
-                <span className="text-xs text-[var(--rl-muted)]">
-                  已选{" "}
-                  {batchSubMode === "course"
-                    ? selectedBatchIds.length
-                    : parsedManualIds.length}{" "}
-                  节课程
-                </span>
-                <button
-                  onClick={handleRunPipeline}
-                  disabled={
-                    running ||
-                    (batchSubMode === "course"
-                      ? selectedBatchIds.length === 0
-                      : parsedManualIds.length === 0)
-                  }
-                  className="rhine-chamfer-sm rhine-cta-sheen flex items-center gap-2 bg-[var(--rl-signal)] px-6 py-2.5 font-mono-tech text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)] disabled:opacity-45"
-                >
-                  <Play className="h-4 w-4 fill-current" /> 提交批量队列
-                </button>
-              </div>
             </div>
           )}
 
@@ -709,15 +688,6 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                 </div>
               </div>
               {renderOptionalImportDropdown("本地课件（可选，跳过视频抽帧）", "本地逐字稿（可选，免重复转写）")}
-              <div className="flex justify-end">
-                <button
-                  onClick={handleRunPipeline}
-                  disabled={running || (!videoPath.trim() && !localSlidesPath.trim())}
-                  className="rhine-chamfer-sm rhine-cta-sheen flex items-center gap-2 bg-[var(--rl-signal)] px-6 py-2.5 font-mono-tech text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)] disabled:opacity-45"
-                >
-                  <Play className="h-4 w-4 fill-current" /> 执行本地处理
-                </button>
-              </div>
             </div>
           )}
             </motion.div>
@@ -746,6 +716,90 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                 label={<span className="text-xs text-[var(--rl-ink)]">{label}</span>}
               />
             ))}
+            {onUpdateNoteOptions && (
+              <div
+                className={`ml-auto flex flex-wrap items-center gap-2 transition-opacity ${
+                  pipelineOptions.generateNotes ? "opacity-100" : "opacity-45"
+                }`}
+              >
+                <span className="font-mono-tech text-[11px] font-semibold text-[var(--rl-muted)]">
+                  笔记:
+                </span>
+                <TechTooltip compact label="素材侧重：口述为主适合靠老师讲案例的课；课件为主适合公式图表极密的课">
+                  <RhineSelect
+                    value={noteSourceFocus}
+                    onChange={(val) => onUpdateNoteOptions({ noteSourceFocus: val })}
+                    options={[
+                      { value: "balanced", label: "素材均衡" },
+                      { value: "speech", label: "口述为主" },
+                      { value: "slides", label: "课件为主" },
+                    ]}
+                    className="w-28"
+                    menuClassName="right-0 left-auto"
+                  />
+                </TechTooltip>
+                <TechTooltip compact label="笔记风格：实时同步到系统设置">
+                  <RhineSelect
+                    value={notePreset}
+                    onChange={(val) => onUpdateNoteOptions({ notePreset: val })}
+                    options={[
+                      { value: "detailed", label: "详尽实录" },
+                      { value: "exam", label: "考前提纲" },
+                      { value: "formula", label: "公式推导" },
+                      { value: "code", label: "实验代码" },
+                    ]}
+                    className="w-28"
+                    menuClassName="right-0 left-auto"
+                  />
+                </TechTooltip>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs text-[var(--rl-muted)]">
+              {sourceMode === "batch"
+                ? `已选 ${batchSubMode === "course" ? selectedBatchIds.length : parsedManualIds.length} 节课程`
+                : ""}
+            </span>
+            <div className="flex items-center gap-3">
+              {pendingJobsCount > 0 && (
+                <div className="flex items-center gap-2 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1 font-mono-tech text-[11px] text-[var(--rl-accent)]">
+                  <span>QUEUE // 排队中 {pendingJobsCount} 项</span>
+                  {onClearPendingJobs && (
+                    <button
+                      type="button"
+                      onClick={onClearPendingJobs}
+                      className="text-[var(--rl-muted)] underline hover:text-[var(--rl-danger)]"
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+              )}
+              <button
+                onClick={handleRunPipeline}
+                disabled={
+                  sourceMode === "batch"
+                    ? batchSubMode === "course"
+                      ? selectedBatchIds.length === 0
+                      : parsedManualIds.length === 0
+                    : sourceMode === "yanhe"
+                      ? !yanheSessionId.trim()
+                      : !videoPath.trim() && !localSlidesPath.trim()
+                }
+                className="rhine-chamfer-sm rhine-cta-sheen flex items-center gap-2 bg-[var(--rl-signal)] px-6 py-2.5 font-mono-tech text-xs font-semibold text-[var(--rl-signal-ink)] transition-colors hover:bg-[var(--rl-accent)] disabled:opacity-45"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                {running
+                  ? "加入排队队列"
+                  : sourceMode === "batch"
+                    ? "提交批量队列"
+                    : sourceMode === "yanhe"
+                      ? "拉流并执行处理"
+                      : "执行本地处理"}
+              </button>
+            </div>
           </div>
 
           {statusBanner && (
@@ -770,7 +824,7 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                     {(sourceMode === "batch" || (progress.item_total ?? 0) > 1)
                       ? `QUEUE // 预取并发流水线 · ${batchPaused ? "已暂停" : batchCancelling ? "中止中..." : "运行中"}`
                       : `TASK // 后台流水线 · ${batchCancelling ? "正在终止..." : "运行中"}`}
-                    {batchActionErr ? <span className="ml-2 text-red-500">{batchActionErr}</span> : null}
+                    {batchActionErr ? <span className="ml-2 text-[var(--rl-danger)]">{batchActionErr}</span> : null}
                   </span>
                   <div className="flex items-center gap-2">
                     {(sourceMode === "batch" || (progress.item_total ?? 0) > 1) && (
@@ -813,11 +867,27 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
                           setBatchActionErr("无法连接引擎，终止失败");
                         }
                       }}
-                      className="border border-red-500/50 bg-red-500/10 px-2.5 py-1 text-[11px] font-semibold text-red-500 hover:bg-red-500 hover:text-white disabled:opacity-50"
+                      className="border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-2.5 py-1 text-[11px] font-semibold text-[var(--rl-danger)] hover:bg-[var(--rl-danger)] hover:text-[var(--rl-danger-ink)] disabled:opacity-50"
                     >
                       {batchCancelling ? "正在终止..." : "终止任务"}
                     </button>
                   </div>
+                </div>
+              )}
+              {running && pendingJobsCount > 0 && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)]/50 px-3 py-1.5 text-xs">
+                  <span className="truncate font-mono-tech text-[11px] text-[var(--rl-accent)]">
+                    QUEUE // 待接力队列 ({pendingJobsCount})：{pendingJobLabels.join(" → ")}
+                  </span>
+                  {onClearPendingJobs && (
+                    <button
+                      type="button"
+                      onClick={onClearPendingJobs}
+                      className="shrink-0 border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] px-2 py-0.5 text-[10px] text-[var(--rl-ink-2)] hover:border-[var(--rl-danger-line)] hover:text-[var(--rl-danger)]"
+                    >
+                      清空队列
+                    </button>
+                  )}
                 </div>
               )}
             </>

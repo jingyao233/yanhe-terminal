@@ -1,6 +1,30 @@
 import type { ThemeMode } from "../themeRegistry";
 
-export type Tier = "overview" | "courses" | "workbench" | "schedule" | "modules" | "settings";
+export type Tier = "overview" | "courses" | "workbench" | "exam_prep" | "schedule" | "modules" | "settings";
+
+export interface ExamPrepSessionItem {
+  session_dir: string;
+  folder_name: string;
+  label: string;
+  time_slot: string;
+  has_notes: boolean;
+  has_compact: boolean;
+  compact_chars: number;
+  compact_markdown: string;
+  review_status: "unread" | "reviewing" | "mastered";
+  is_external?: boolean;
+}
+
+export interface ExamPrepOverview {
+  course_dir: string;
+  course_name: string;
+  exam_date: string;
+  exam_date_source: "manual" | "schedule" | "";
+  has_syllabus?: boolean;
+  syllabus_text?: string;
+  cheatsheet_markdown: string;
+  sessions: ExamPrepSessionItem[];
+}
 export type SourceMode = "yanhe" | "batch" | "local";
 export type { ThemeMode };
 export type BannerTone = "info" | "error";

@@ -260,7 +260,7 @@ export const StudyToolboxPanel: React.FC<StudyToolboxPanelProps> = ({
                   <TechTooltip compact label="删除错题记录">
                     <button
                       onClick={() => void onDeleteMistake(m.id)}
-                      className="text-[var(--rl-muted)] hover:text-red-500"
+                      className="text-[var(--rl-muted)] hover:text-[var(--rl-danger)]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

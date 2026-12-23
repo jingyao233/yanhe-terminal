@@ -70,7 +70,7 @@ _REPLACEMENT_CHAR_RE = re.compile("[\ufffd\u0000-\u0008\u000b\u000c\u000e-\u001f
 _SPECIAL_TAG_RE = re.compile(r"<\|[^|]+\|>")
 _PROMPT_ECHO_RE = re.compile(
     r"(?:"
-    r"请(?:使用|用)?标准(?:简体|硬体|体)?(?:使用标准)?中文[端字章]?(?:(?:并|与)?(?:合理断句|标点符号?(?:输出)?|标点))?|"
+    r"(?:请|准备|准确|保留|留)?(?:使用|用)?标准(?:简体|硬体|体)?(?:使用标准)?中文[端字章]?(?:(?:并|与)?(?:合理断句?|标点符号?(?:输出)?|标点))?|"
     r"(?:其他)?使用标准(?:简体|硬体|体)?中文章(?:的极限)?|"
     r"请使用标点|"
     r"请使用标准(?:使用)?|"
@@ -124,8 +124,9 @@ _RE_LEADING_PUNCT = re.compile(r"^[，。、；：,.;:\s]+")
 _RE_TRAILING_COMMA = re.compile(r"[，、；：,]+$")
 _RE_EMPTY_BRACKETS = re.compile(r"[（(]\s*[)）]|【\s*】")
 _RE_REPEATED_PHRASE = re.compile(
-    r"([\u4e00-\u9fffA-Za-z0-9]{2,12}?)(?:[，,、\-\s]*\1){2,}(?:[\u4e00-\u9fffA-Za-z0-9]{1,6})?"
+    r"([\u4e00-\u9fffA-Za-z0-9]{2,18}?)(?:[，,、\-\s]*\1){2,}(?:[\u4e00-\u9fffA-Za-z0-9]{1,6})?"
 )
+_RE_REPEATED_CJK_CHAR = re.compile(r"([\u4e00-\u9fff])\1{4,}")
 _RE_REPEATED_SINGLE_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])([\u4e00-\u9fffA-Za-z0-9])(?:[，,、\-\s]+\1){3,}(?![A-Za-z0-9])"
 )
@@ -184,6 +185,7 @@ def clean_disfluency(text: str) -> str:
         out = "" if len(stripped) <= 4 else stripped
     out = _RE_LAUGHTER.sub("", out)
     out = _RE_UNCERTAIN_ANNOTATION.sub("", out)
+    out = _RE_REPEATED_CJK_CHAR.sub(r"\1", out)
     out = _RE_REPEATED_PHRASE.sub(r"\1", out)
     out = _RE_REPEATED_SINGLE_TOKEN.sub("", out)
     out = _RE_REPEATED_FILLER.sub(r"\1", out)
@@ -283,8 +285,8 @@ MAX_PARAGRAPH_CHARS = 320
 
 
 def segment_source_text(seg: dict[str, Any]) -> str:
-    """Original ASR text for a segment (never the already-polished text)."""
-    return str(seg.get("raw_text") or seg.get("text") or "").strip()
+    """Prefer homophone-corrected segment text so downstream proofreading preserves static fixes."""
+    return str(seg.get("text") or seg.get("raw_text") or "").strip()
 
 
 def build_windows(
