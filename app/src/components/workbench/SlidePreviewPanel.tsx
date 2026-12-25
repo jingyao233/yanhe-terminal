@@ -1,10 +1,11 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Columns2, Film, FolderUp, Maximize2, Rows3, Trash2 } from "lucide-react";
+import { Columns2, Film, FolderUp, Maximize2, Rows3, Star, Trash2 } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
+import { RhineEmptyState } from "../RhinePageStates";
 import { TechTooltip } from "../TechTooltip";
 import { handleDragEdgeAutoScroll } from "../../lib/dragAutoScroll";
 import type { ScrollSyncTarget, SessionDetail } from "../WorkbenchView";
-import { SlideLightboxModal } from "./SlideLightboxModal";
+import { SlideLightboxModal, type SlideFavoriteMeta } from "./SlideLightboxModal";
 
 interface SlidePreviewPanelProps {
   engineUrl: string;
@@ -60,12 +61,14 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   renderHeader,
 }) => {
   const [singleColSlides, setSingleColSlides] = useState(true);
-  const [clipFilter, setClipFilter] = useState<"all" | "slides" | "clips">("all");
+  const [clipFilter, setClipFilter] = useState<"all" | "favorites" | "slides" | "clips">("all");
   const [dragSlideId, setDragSlideId] = useState<string | null>(null);
   const [dropTargetSlideId, setDropTargetSlideId] = useState<string | null>(null);
   const [slideImgVer, setSlideImgVer] = useState(0);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [annotations, setAnnotations] = useState<Record<string, string>>({});
+  const [favorites, setFavorites] = useState<Record<string, SlideFavoriteMeta>>({});
+  const [favError, setFavError] = useState<string | null>(null);
   const [pendingImportPath, setPendingImportPath] = useState<string | null>(null);
   const [importingSlides, setImportingSlides] = useState(false);
   const cardRefs = useRef<Array<HTMLDivElement | null>>([]);
@@ -73,9 +76,12 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   const ignoreScrollUntilRef = useRef(0);
   const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const videoClips = sessionDetail.video_clips ?? [];
+  const favoriteCount = sessionDetail.slides.filter((s) => Boolean(favorites[s.slide_id])).length;
 
   useEffect(() => {
     setAnnotations({});
+    setFavorites({});
+    setFavError(null);
     let alive = true;
     fetch(`${engineUrl}/api/slides/annotations?session_dir=${encodeURIComponent(sessionDetail.session_dir)}`)
       .then((r) => (r.ok ? r.json() : null))
@@ -85,10 +91,59 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
         }
       })
       .catch(() => {});
+    fetch(`${engineUrl}/api/slides/favorites?session_dir=${encodeURIComponent(sessionDetail.session_dir)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d?.favorites && typeof d.favorites === "object") {
+          setFavorites(d.favorites);
+        }
+      })
+      .catch(() => {});
     return () => {
       alive = false;
     };
   }, [engineUrl, sessionDetail.session_dir]);
+
+  const handleToggleFavorite = async (slideId: string, nextStarred?: boolean, noteOverride?: string) => {
+    const prevMap = favorites;
+    const isCurrentlyFav = Boolean(prevMap[slideId]);
+    const starred = nextStarred ?? !isCurrentlyFav;
+    const nextNote = noteOverride !== undefined ? noteOverride : prevMap[slideId]?.note ?? "";
+    setFavError(null);
+    setFavorites((prev) => {
+      const copy = { ...prev };
+      if (starred) {
+        copy[slideId] = {
+          note: nextNote,
+          created_at: prev[slideId]?.created_at || new Date().toISOString().slice(0, 19),
+        };
+      } else {
+        delete copy[slideId];
+      }
+      return copy;
+    });
+    try {
+      const payload: Record<string, unknown> = {
+        session_dir: sessionDetail.session_dir,
+        slide_id: slideId,
+        starred,
+      };
+      if (noteOverride !== undefined) payload.note = noteOverride;
+      const resp = await fetch(`${engineUrl}/api/slides/favorites`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) throw new Error("保存失败");
+      const data = await resp.json();
+      if (data?.favorites && typeof data.favorites === "object") {
+        setFavorites(data.favorites);
+      }
+    } catch {
+      setFavorites(prevMap);
+      setFavError("收藏状态保存失败，请检查后台连接");
+    }
+  };
 
   const fmtSec = (sec: number) => {
     const s = Math.max(0, Math.round(sec));
@@ -272,30 +327,33 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
               </button>
             </TechTooltip>
           )}
-          {videoClips.length > 0 && (
-            <div className="flex items-center gap-0.5 border border-[var(--rl-line)] bg-[var(--rl-field)] p-0.5 text-[10px]">
-              {(
-                [
+          <div className="flex items-center gap-0.5 border border-[var(--rl-line)] bg-[var(--rl-field)] p-0.5 text-[10px]">
+            {(videoClips.length > 0
+              ? ([
                   ["all", "全部"],
+                  ["favorites", `收藏(${favoriteCount})`],
                   ["slides", "仅PPT"],
                   ["clips", `视频(${videoClips.length})`],
-                ] as const
-              ).map(([mode, label]) => (
-                <button
-                  key={mode}
-                  type="button"
-                  onClick={() => setClipFilter(mode)}
-                  className={`px-1.5 py-0.5 transition-colors ${
-                    clipFilter === mode
-                      ? "bg-[var(--rl-accent)] font-semibold text-[var(--rl-signal-ink)]"
-                      : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+                ] as const)
+              : ([
+                  ["all", "全部"],
+                  ["favorites", `收藏(${favoriteCount})`],
+                ] as const)
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => setClipFilter(mode)}
+                className={`px-1.5 py-0.5 transition-colors ${
+                  clipFilter === mode
+                    ? "bg-[var(--rl-accent)] font-semibold text-[var(--rl-signal-ink)]"
+                    : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <TechTooltip compact label={singleColSlides ? "切换为双列网格视图" : "切换为单列大图视图"}>
             <button
               onClick={() => setSingleColSlides((v) => !v)}
@@ -344,6 +402,11 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
           </div>
         </div>
       )}
+      {favError && (
+        <div className="mb-2 border border-[var(--rl-danger-line)] bg-[var(--rl-danger-soft)] px-2.5 py-1 text-[11px] text-[var(--rl-danger)]">
+          {favError}
+        </div>
+      )}
       <div
         ref={scrollContainerRef}
         onScroll={handleSlidesScroll}
@@ -351,12 +414,23 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
           singleColSlides ? "grid-cols-1" : "grid-cols-2"
         }`}
       >
-        {clipFilter !== "slides" &&
+        {clipFilter === "favorites" && favoriteCount === 0 && (
+          <div className="col-span-full py-10">
+            <RhineEmptyState
+              code="STAR // 暂无收藏"
+              title="本节课还没有收藏的 PPT"
+              description="悬停 PPT 卡片点击右上角星标，或在放大灯箱中按 S 键即可收藏重点页。"
+            />
+          </div>
+        )}
+        {(clipFilter === "all" || clipFilter === "clips") &&
           videoClips
             .filter((c) => !c.after_slide_id)
             .map((clip) => renderClipCard(clip))}
         {clipFilter !== "clips" &&
           sessionDetail.slides.map((sl, idx) => {
+          const isFav = Boolean(favorites[sl.slide_id]);
+          if (clipFilter === "favorites" && !isFav) return null;
           const isTimeMatch =
             currentTime > 0 &&
             (sl.segments ?? []).some(
@@ -411,7 +485,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
             <div className="relative overflow-hidden bg-[var(--rl-surface-soft)]">
               <img
                 src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
-                  `${sessionDetail.session_dir}\\slides\\${sl.image}`
+                  `${sessionDetail.session_dir}/slides/${sl.image}`
                 )}&v=${slideImgVer}`}
                 alt={sl.slide_id}
                 loading={idx >= 2 ? "lazy" : "eager"}
@@ -419,6 +493,23 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
                 onClick={() => setLightboxIndex(idx)}
                 className="aspect-video w-full cursor-zoom-in object-contain transition-opacity hover:opacity-95"
               />
+              <TechTooltip compact label={isFav ? "取消收藏此页 PPT" : "收藏此页重点 PPT"}>
+                <button
+                  type="button"
+                  aria-label={isFav ? "取消收藏此页 PPT" : "收藏此页重点 PPT"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handleToggleFavorite(sl.slide_id);
+                  }}
+                  className={`absolute top-1.5 right-1.5 z-10 flex h-6 w-6 items-center justify-center border transition-all ${
+                    isFav
+                      ? "border-[var(--rl-accent)] bg-[var(--rl-accent)] text-[var(--rl-signal-ink)] opacity-100"
+                      : "border-[var(--rl-line)] bg-[var(--rl-bg)]/90 text-[var(--rl-muted)] opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                  }`}
+                >
+                  <Star className={`h-3.5 w-3.5 ${isFav ? "fill-current" : ""}`} />
+                </button>
+              </TechTooltip>
               {annotations[sl.slide_id] && (
                 <>
                   <img
@@ -543,6 +634,8 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
         setLightboxIndex={setLightboxIndex}
         slideImgVer={slideImgVer}
         annotations={annotations}
+        favorites={favorites}
+        onToggleFavorite={(slideId, starred, note) => void handleToggleFavorite(slideId, starred, note)}
         onUpdateAnnotation={(slideId, dataUrl) => {
           setAnnotations((prev) => {
             const next = { ...prev };

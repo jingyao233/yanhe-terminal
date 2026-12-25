@@ -1,6 +1,7 @@
 # 项目体检与架构地图（ARCHITECTURE.md）
 
-> 最近更新：2026-12-23（**v0.4.0 后前端 UI 深度优化阶段 1～5 收官**：9 皮肤语义令牌与材质差异化 + 透明 SVG 光标兜底 + `themeMotion.ts` 与 `RhinePageStates.tsx` + `App.tsx` 预加载/保活/主题化转场 + `01～07` 编号对齐与微动效/空状态 + 26 文件 386 处硬编码色号/重阴影清零、CSS 瘦身 10 kB、11 处 Unicode 字符图标换 `lucide-react`）
+> 最近更新：2026-12-25（**v0.5.0 后修复 3 项真实反馈 Bug**：`storage.py` 过滤 `_exam_prep` 等 `_` 开头系统目录；`ppt_filter.py` 修复短文字/动图噪点 `<4 / >=4` 去重死角（第 15 周实测 `165 → 127` 页，剔除 38 张循环重复帧并保留手写公式页）；`model_hub.py` 无逐字稿时改走纯课件 AI 分块、`note_synthesizer.py` 过滤 `抖音号`/单字噪点、`OverviewConsole.tsx` 未勾语音转写时提示。此前已完成「收藏 PPT」全链路与内置更新说明拉取）
+> 历史更新：2026-12-23（**v0.4.0 后前端 UI 深度优化阶段 1～5 收官**：9 皮肤语义令牌与材质差异化 + 透明 SVG 光标兜底 + `themeMotion.ts` 与 `RhinePageStates.tsx` + `App.tsx` 预加载/保活/主题化转场 + `01～07` 编号对齐与微动效/空状态 + 26 文件 386 处硬编码色号/重阴影清零、CSS 瘦身 10 kB、11 处 Unicode 字符图标换 `lucide-react`）
 > 历史更新：2026-12-21（**v0.3.9 正式发布（Release 5 个附件齐全）**：打包发布非全屏浏览器视频过滤与切片合并、更新器系统代理透传与 99% 防误杀、以及考前精编 5 大问题治本修复；后端 225 passed、前端单测 5 passed、分片下载单测 5 passed；新增只增不减改动账本 `docs/CHANGE_LEDGER.md`）
 > 历史更新：2026-12-21（**阶段 B 完成：考前精编 5 大问题治本修复**；`note_chunks.py` 新增噪音段过滤、2-gram 同义漏点覆盖、`merge_sec2_subsections` 标题相似度去重、`renumber_compact_sections` 顺序重编号（`1/2/3/4/5` 对齐 `SEC` 卡片）、`sanitize_compact_quiz` 题数上限 6 与尾注清理；`model_hub.py` 补写传入已有 `###` 清单并强制标签、移除单独 `导论` 误判；`examPrepParser.ts` 双保险截断引用/非引用尾注。同日已完成浏览器视频过滤/合并与阶段 A 更新器代理+99%防误杀，待升版 `0.3.9`）
 > 历史更新：2026-12-21（**阶段 A 完成：更新器代理透传 + 99% 收尾防误杀 + 只增不减改动账本 `docs/CHANGE_LEDGER.md`**；主进程 `main.ts` 与 `chunkDownloader.ts` 统一走 `electron.net.fetch` 自动继承 Windows 系统代理，`updater.py` 补读 `urllib.request.getproxies()`；分片下载收紧 `Range` 校验并放宽收尾超时；已同日完成「非全屏浏览器放视频假 PPT + 视频切碎」修复，待升版 `0.3.9`）

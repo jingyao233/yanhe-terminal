@@ -736,7 +736,29 @@ class UnifiedModelHub(ExamPrepLlmMixin, QbankLlmMixin):
         every sentence appears exactly once.
         """
         if not cleaned_segments:
-            return []
+            if not slides:
+                return []
+            # 无语音逐字稿时，退化为「纯课件按页顺序」分块，交由 AI 整理结构化课件笔记而非掉回碎片模板
+            slide_blocks: list[str] = []
+            cur_parts: list[str] = []
+            cur_len = 0
+            for idx, sl in enumerate(slides, start=1):
+                raw_ocr = str(sl.get("ocr_text") or "").strip()
+                if not raw_ocr:
+                    continue
+                segs = sl.get("segments") or []
+                ts = float(segs[0].get("start_sec", 0.0)) if segs else 0.0
+                block = f"【课件第 {idx} 页 | {self._fmt_mmss(ts)}】[PPT_{idx}]\n{raw_ocr}"
+                if cur_parts and cur_len + len(block) + 2 > max_chars_per_chunk:
+                    slide_blocks.append("\n\n".join(cur_parts))
+                    cur_parts = [block]
+                    cur_len = len(block)
+                else:
+                    cur_parts.append(block)
+                    cur_len += len(block) + 2
+            if cur_parts:
+                slide_blocks.append("\n\n".join(cur_parts))
+            return slide_blocks
 
         # 1) 每句归属“那一刻屏幕上是哪一页”：用 bisect_right 按开始时间降序匹配，
         #    老师翻回旧页时新窗口开始得更晚，倒序遇到的第一个覆盖窗口即为最晚窗口。

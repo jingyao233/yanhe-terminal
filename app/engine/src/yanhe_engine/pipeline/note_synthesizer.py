@@ -75,6 +75,22 @@ def build_slide_context(slides_index_path: Path, *, max_blocks: int = 400) -> li
     return blocks
 
 
+_NOISE_TERM_SUBSTRS = ("抖音号", "抖音", "快手号", "小红书", "微信公众号", "扫码关注", "bilibili", "B站")
+
+
+def _is_noisy_ocr_line(line: str) -> bool:
+    s = line.strip()
+    if len(s) <= 1:
+        return True
+    if any(tok in s for tok in _NOISE_TERM_SUBSTRS):
+        return True
+    # Pure punctuation / symbols or garbage short strings like ") 15xPvr1n"
+    alnum = sum(1 for ch in s if ch.isalnum())
+    if alnum == 0:
+        return True
+    return False
+
+
 def generate_structured_notes(
     *,
     session_paths: SessionPaths,
@@ -92,8 +108,9 @@ def generate_structured_notes(
         f"# {session_paths.root.parent.name} — {session_paths.root.name}",
         "",
     ]
-    if hotwords:
-        lines.append(f"**核心术语**：{' / '.join(hotwords[:15])}")
+    clean_hotwords = [h for h in hotwords if not _is_noisy_ocr_line(h)]
+    if clean_hotwords:
+        lines.append(f"**核心术语**：{' / '.join(clean_hotwords[:15])}")
         lines.append("")
 
     used_seg_indices: set[int] = set()
@@ -105,11 +122,12 @@ def generate_structured_notes(
         lines.append(f"## {sl['slide_id'].upper()} `[{mm:02d}:{ss:02d}]` `{ppt_tag}`")
         ocr_text = clean_ppt_ocr_text(str(sl.get("ocr_text", "")))
         if ocr_text:
-            lines.append("**课件要点**：")
-            for oline in ocr_text.splitlines()[:10]:
-                if oline.strip():
-                    lines.append(f"- **{oline.strip()}**")
-            lines.append("")
+            kept_ocr = [ln.strip() for ln in ocr_text.splitlines() if not _is_noisy_ocr_line(ln)][:10]
+            if kept_ocr:
+                lines.append("**课件要点**：")
+                for oline in kept_ocr:
+                    lines.append(f"- **{oline}**")
+                lines.append("")
 
         matched_lines: list[str] = []
         for seg_i, sp in enumerate(cleaned_segments):

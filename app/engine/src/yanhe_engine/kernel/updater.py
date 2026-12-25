@@ -297,6 +297,21 @@ def check_source_update(
                 f"https://github.com/{target_repo}/archive/refs/heads/{target_branch}.zip",
                 best_prefix,
             )
+            branch_notes = f"来自 {target_branch} 分支的最新源码更新"
+            try:
+                notes_url = build_github_url(
+                    f"https://raw.githubusercontent.com/{target_repo}/{target_branch}/RELEASE_NOTES.md",
+                    best_prefix,
+                )
+                proxy_url = _get_system_proxy_url()
+                with httpx.Client(timeout=4.0, follow_redirects=True, headers=headers, proxy=proxy_url) as client:
+                    nr = client.get(notes_url)
+                    if nr.status_code == 200:
+                        txt = nr.text.strip()
+                        if txt and not txt.lstrip().startswith("<"):
+                            branch_notes = txt
+            except Exception:
+                pass
             return {
                 "ok": True,
                 "configured": True,
@@ -306,7 +321,7 @@ def check_source_update(
                 "local_version": local_version,
                 "remote_version": remote_ver,
                 "has_update": has_update,
-                "release_notes": f"来自 {target_branch} 分支的最新源码更新",
+                "release_notes": branch_notes,
                 "download_url": zip_url,
                 "published_at": "",
                 "message": f"发现新版本 v{remote_ver}" if has_update else f"当前已是最新版本 (v{local_version})",

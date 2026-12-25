@@ -136,6 +136,14 @@
 - **算法/设计思路**：根据用户实测定位（未按住鼠标划过 + 光标卡 + 关掉动效/光标后不卡），改用捕获阶段 `pointermove` + `mousemove` 双监听避免被滚动条/分割线吃掉事件；增加 `lastTarget` 缓存消除每像素 5 次 `closest()` 遍历；将 `elementFromPoint` 节流至 `60ms` 避免开工作台时强制同步布局；外环 `<circle>` 固定 `r="15"` 改用 GPU `transform: scale(...)` 过渡。
 - **解决的问题**：彻底解决自定义准星光标划过滚动条边缘与分割线时的冻结/跳帧，以及开工作台时的轻微掉帧。
 
+### [v0.5.0 后新增 · 2026-12-25] 收藏 PPT 全链路（P0 + P1）
+- **算法/设计思路**：
+  - 沿用 `slides/annotations.json` 同构轻量存储 `<session_dir>/slides/favorites.json`（以稳定 `slide_id` 为键，存 `note` 与 `created_at`，经 `jsonio.py` 容错读取，零侵入 `slides_index.json`）；`proofreader.delete_slide()` 删页时联动清理对应收藏键。
+  - `routers/courses.py` 新增 `GET/POST /api/slides/favorites`、`GET /api/course/slides/favorites`（跳过已删死链并按课次自然序汇总）与 `POST /api/course/slides/export-favorites-handout`；`kernel/handout.py` 新增 `generate_course_favorites_handout_pdf()` 复用省墨反色与浅色批注对比度保护。
+  - 工作台 `SlidePreviewPanel.tsx` 增加卡片右上角星标乐观切换、顶部 `全部 | 收藏(N)` 筛选（并顺手修正旧反斜杠路径）；`SlideLightboxModal.tsx` 增加星标按钮、`S` 键切换（输入焦点防护）与单行备注输入框。
+  - 考前复习 `ExamPrepView.tsx` 升级为 `精编讲义 | 题库专训 | 收藏 PPT` 三页签（按课程独立记忆），新增 `FavoriteSlidesPanel.tsx` 支持跨课分组缩略图浏览、备注编辑、取消收藏、点图跳回工作台定位与一键导出省墨精选 PDF。
+- **解决的问题**：打通重点 PPT 的“标记 → 单节筛选 → 跨课集中复习 → 备注提示 → 一键打印精选讲义”完整闭环。
+
 ---
 
 ## 04. 视频抽帧过滤与切片合并
@@ -190,6 +198,13 @@
   - `video_frames.py`：`_probe_dense_keyframes()` 采样点由 3 点扩至 **6 点**（`0.10, 0.25, 0.45, 0.65, 0.80, 0.92`），`max_interval_sec` 由 `5.5s` 收紧至 **`4.0s`**，避免中段关键帧变稀导致 `NONKEY` 模式整段漏页。
   - `slide_extractor.py`：在 `reg_diff < 2.2` 分支内复用 `compute_grid_diff(last_submitted_grid_bgr, frame)` 做上游触发兜底（白底同模板只换几行公式/小图即使全图均值 `< 2.2` 也立刻提交抓拍）；高熵跳过强抓增加 `bg_ratio < 0.28` 条件，保护带纯色留白的高彩图 PPT 页。
 - **解决的问题**：补齐上游粗缩略图触发盲区、编码前密后疏漏页盲区及高彩图 PPT 被自然视频门槛误跳的隐患。
+
+### [v0.5.0 后真实反馈治根修复 · 2026-12-25] 堵死动图噪点去重死角 + 隐藏 `_exam_prep` + 纯课件 AI 笔记
+- **算法/设计思路**：
+  - `kernel/storage.py`：`list_courses()` 补全 `course_dir.name.startswith("_")` 与 `sess_dir.name.startswith("_")`，彻底隐藏每门课下的 `_exam_prep` 系统目录。
+  - `pipeline/ppt_filter.py`：修复 `GlobalSlideDeduplicator.match_existing()` 的 `<4 / >=4` token 死角（此前标题页 3 词 + 动图噪点页 4 词两头不命中直接当新页），新增“较小集合词数 `<= 5`、`pHash <= 6` 且包含率 `>= 0.5`”兜底合并规则。
+  - `pipeline/model_hub.py`：`_build_lecture_time_chunks()` 在无逐字稿（未勾语音转写）但有 PPT 时改为生成纯课件按页分块交由 AI 整理，不再直接 `return []` 掉回碎片模板；`note_synthesizer.py` 过滤 `抖音号`/`抖音`/单字与纯符号行；`OverviewConsole.tsx` 在未勾转写但勾选笔记时展示明确提示。
+- **解决的问题**：用《机械工程基础I》第 15 周真实反馈包验证，**`165` 页重复动图帧直接合并至 `127` 页（剔除 38 张重复 `思考题` 动图帧）**，同时保留带老师手写新公式 `F=3n-2PL-PH` 的页面不被误杀；档案库不再出现删不掉的 `_exam_prep`；没勾语音转写时不再吐满屏 `SLIDE_001` 碎片。
 
 ---
 
@@ -272,6 +287,13 @@
 - **算法/设计思路**：
   - `App.tsx` 新增 `openUpdateSettings()` 维护递增 `tabJumpSeq` 与目标 `tab="update"`，`SettingsView.tsx` 监听并切至 `04 // 更新与关于`。
 - **解决的问题**：修复点击顶栏 `NEW v...` 或更新弹窗 `立即更新 / 详情` 时总是跳进 `01 // 凭证与模型` 页签的问题。
+
+### [v0.5.0 后本地补丁 · 2026-12-23] 应用内置更新拉取并展示真实版本更新说明
+- **算法/设计思路**：
+  - `app/electron/main.ts` 新增 `fetchLatestReleaseNotes()`：优先直连 GitHub Release API 读取正文（3.5s 超时），失败自动通过 `raceFetchVerified` 并发镜像抢答标签对应的 `RELEASE_NOTES.md`（4.5s 超时），经 `formatReleaseNotesText()` 清洗后返回；在 `ui_bundle` 快速路径、`full_installer` 完整路径以及“已是最新版”分支统一返回真实 `release_notes`（失败优雅回落原提示，不阻塞检查）。
+  - `kernel/updater.py` 在源码分支回退路径也补齐镜像拉取 `RELEASE_NOTES.md` 的逻辑。
+  - `SettingsUpdateTab.tsx` 放宽更新说明区至 `max-h-64`、优化可读排版并在无更新时也展示当前版本说明；`App.tsx` 左下角更新浮窗预览放宽至 4 行。
+- **解决的问题**：修复正式安装包模式下更新说明被写死成一句话空话、国内直连 API 超时无说明、以及设置页说明框过窄（仅 4 行）的问题。
 
 ---
 

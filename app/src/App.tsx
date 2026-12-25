@@ -834,7 +834,7 @@ export default function App() {
                     : "MODE // 完整安装包升级"}
                 </div>
                 {store.appUpdate.releaseNotes && (
-                  <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-[var(--rl-ink)]">
+                  <div className="mt-1.5 line-clamp-4 whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
                     {store.appUpdate.releaseNotes}
                   </div>
                 )}

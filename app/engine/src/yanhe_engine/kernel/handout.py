@@ -139,3 +139,89 @@ def generate_handout_pdf(
 
     out_path.write_bytes(encode_images_to_compact_pdf(pages, max_width=0, quality=85))
     return out_path
+
+
+def generate_course_favorites_handout_pdf(
+    course_dir: Path,
+    grid: Literal["1x1", "2x2", "3x2"] = "2x2",
+    invert_ink: bool = True,
+) -> Path:
+    """Export all favorited slides across a course into a single ink-saving PDF handout."""
+    import re
+    from datetime import datetime
+    from yanhe_engine.kernel.exam_prep import _iter_sorted_sessions
+
+    entries: list[tuple[Path, str, str]] = []  # (image_path, slide_id, ann_url)
+    for sess_dir, _meta in _iter_sorted_sessions(course_dir):
+        slides_dir = sess_dir / "slides"
+        fav_file = slides_dir / "favorites.json"
+        if not fav_file.exists():
+            continue
+        favs = load_json_or(fav_file, {})
+        if not isinstance(favs, dict) or not favs:
+            continue
+        idx_file = slides_dir / "slides_index.json"
+        idx_data = load_json_or(idx_file, {}) if idx_file.exists() else {}
+        slides = idx_data.get("slides", []) if isinstance(idx_data, dict) else []
+        if not isinstance(slides, list):
+            continue
+        ann_file = slides_dir / "annotations.json"
+        anns = load_json_or(ann_file, {}) if ann_file.exists() else {}
+        if not isinstance(anns, dict):
+            anns = {}
+        for sl in slides:
+            if not isinstance(sl, dict):
+                continue
+            sid = str(sl.get("slide_id") or "").strip()
+            if not sid or sid not in favs:
+                continue
+            img_name = str(sl.get("image") or f"{sid}.png").strip()
+            img_path = slides_dir / img_name
+            if img_path.is_file():
+                ann_url = str(anns.get(sid) or "")
+                entries.append((img_path, sid, ann_url))
+
+    if not entries:
+        raise FileNotFoundError("当前课程暂无已收藏的 PPT 页面")
+
+    cols, rows = (1, 1) if grid == "1x1" else (2, 2) if grid == "2x2" else (2, 3)
+    per_page = cols * rows
+    page_w, page_h = (1754, 1240) if grid == "1x1" else (1240, 1754)
+    margin = 44
+    gap = 24
+    cell_w = (page_w - margin * 2 - gap * (cols - 1)) // cols
+    cell_h = (page_h - margin * 2 - gap * (rows - 1)) // rows
+
+    pages: list[Image.Image] = []
+    for start in range(0, len(entries), per_page):
+        canvas = Image.new("RGB", (page_w, page_h), (255, 255, 255))
+        batch = entries[start : start + per_page]
+        for idx, (img_path, _sid, ann_url) in enumerate(batch):
+            with Image.open(img_path) as raw:
+                im = raw.convert("RGB")
+                was_inverted = False
+                if invert_ink:
+                    mean_luma = ImageStat.Stat(im.convert("L")).mean[0]
+                    if mean_luma < 135:
+                        im = ImageOps.invert(im)
+                        was_inverted = True
+                if ann_url:
+                    im = _overlay_slide_annotation(im, ann_url, was_inverted=was_inverted)
+                im.thumbnail((cell_w, cell_h), Image.Resampling.LANCZOS)
+                r_idx = idx // cols
+                c_idx = idx % cols
+                x = margin + c_idx * (cell_w + gap) + (cell_w - im.width) // 2
+                y = margin + r_idx * (cell_h + gap) + (cell_h - im.height) // 2
+                canvas.paste(im, (x, y))
+        pages.append(canvas)
+
+    out_dir = course_dir / "_exam_prep" / "exports"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_course = re.sub(r'[\\/:*?"<>|]+', "_", course_dir.name).strip(" .") or "course"
+    stamp = datetime.now().strftime("%Y%m%d_%H%M")
+    suffix = f"{grid}{'_省墨' if invert_ink else ''}"
+    out_path = out_dir / f"{safe_course}_精选收藏PPT_{suffix}_{stamp}.pdf"
+    from yanhe_engine.pipeline.exporter import encode_images_to_compact_pdf
+
+    out_path.write_bytes(encode_images_to_compact_pdf(pages, max_width=0, quality=85))
+    return out_path

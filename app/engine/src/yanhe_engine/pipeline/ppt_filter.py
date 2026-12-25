@@ -509,6 +509,17 @@ class GlobalSlideDeduplicator:
                         if score > best_score:
                             best_score = score
                             best_slide = slide
+                    else:
+                        # 标题页/动图页常见一侧少字、另一侧因动图多出 1~2 个 OCR 噪点字：
+                        # 用较小集合的包含率兜底，避免如「思考题」vs「思考题 罪」漏网成几十页重复。
+                        smaller = target_tokens if len(target_tokens) <= len(slide.normalized_tokens) else slide.normalized_tokens
+                        larger = slide.normalized_tokens if smaller is target_tokens else target_tokens
+                        containment = len(smaller & larger) / max(1, len(smaller))
+                        if len(smaller) <= 5 and dist <= 6 and containment >= 0.5:
+                            score = containment * 90.0 - dist
+                            if score > best_score:
+                                best_score = score
+                                best_slide = slide
                     continue
                 if sim >= 0.85 and len(target_tokens) >= 6 and len(slide.normalized_tokens) >= 6:
                     score = sim * 100.0 - dist
@@ -521,10 +532,16 @@ class GlobalSlideDeduplicator:
                         best_score = score
                         best_slide = slide
             else:
-                # 少字纯图页：仅当双方都少字且视觉指纹极近时才合并
-                if len(target_tokens) < 4 and len(slide.normalized_tokens) < 4:
-                    if dist <= min(4, self.phash_threshold):
-                        score = 50.0 - dist
+                # 少字纯图页及「一侧 <4 词、另一侧 >=4 词」的动图噪点页：
+                # 以前要求双方都 <4 词，只要动图多出一个错字就彻底绕过去重。
+                short_dist_limit = min(6, self.phash_threshold)
+                if dist <= short_dist_limit:
+                    smaller = target_tokens if len(target_tokens) <= len(slide.normalized_tokens) else slide.normalized_tokens
+                    larger = slide.normalized_tokens if smaller is target_tokens else target_tokens
+                    both_tiny = len(target_tokens) < 4 and len(slide.normalized_tokens) < 4
+                    overlap_ok = bool(smaller) and (len(smaller & larger) / len(smaller) >= 0.5)
+                    if (both_tiny and (dist <= 4 or overlap_ok)) or (overlap_ok and len(smaller) <= 4):
+                        score = (70.0 if overlap_ok else 50.0) - dist
                         if score > best_score:
                             best_score = score
                             best_slide = slide

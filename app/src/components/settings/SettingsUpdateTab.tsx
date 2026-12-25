@@ -178,9 +178,16 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
             />
           </div>
         )}
-        {appUpdate.releaseNotes && appUpdate.hasUpdate && (
-          <div className="mt-2 max-h-24 overflow-y-auto whitespace-pre-wrap border-t border-[var(--rl-line)] pt-2 font-mono-tech text-[11px] text-[var(--rl-muted)]">
-            {appUpdate.releaseNotes}
+        {appUpdate.releaseNotes && (
+          <div className="mt-2.5 border-t border-[var(--rl-line)] pt-2.5">
+            <div className="mb-1.5 font-mono-tech text-[10px] font-bold tracking-wider text-[var(--rl-accent)]">
+              {appUpdate.hasUpdate
+                ? `NOTES // v${appUpdate.remoteVersion} 更新说明`
+                : `NOTES // 当前版本 v${appUpdate.localVersion} 更新说明`}
+            </div>
+            <div className="max-h-64 overflow-y-auto whitespace-pre-wrap border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
+              {appUpdate.releaseNotes}
+            </div>
           </div>
         )}
       </div>

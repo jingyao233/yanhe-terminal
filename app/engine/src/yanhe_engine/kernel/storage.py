@@ -202,13 +202,13 @@ class LocalStore:
             if not sem_dir.is_dir() or sem_dir.name.startswith("_"):
                 continue
             for course_dir in sorted(sem_dir.iterdir()):
-                if not course_dir.is_dir():
+                if not course_dir.is_dir() or course_dir.name.startswith("_"):
                     continue
                 course_meta_path = course_dir / "course.json"
                 course_meta, course_meta_error = _read_json_dict(course_meta_path)
                 sessions: list[dict[str, Any]] = []
                 for sess_dir in sorted(course_dir.iterdir()):
-                    if not sess_dir.is_dir():
+                    if not sess_dir.is_dir() or sess_dir.name.startswith("_"):
                         continue
                     meta, meta_error = _read_json_dict(sess_dir / "meta.json")
                     has_notes = (sess_dir / "notes" / "notes.md").exists()

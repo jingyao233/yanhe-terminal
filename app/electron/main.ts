@@ -544,6 +544,66 @@ function sendUpdateEvent(payload: Record<string, unknown>): void {
   }
 }
 
+async function fetchLatestReleaseNotes(
+  owner: string,
+  repoName: string,
+  version: string,
+  mirrorPrefix?: string
+): Promise<string> {
+  const cleanVer = version.replace(/^v/i, "").trim();
+  const tag = cleanVer ? `v${cleanVer}` : "";
+  const cacheBust = Math.floor(Date.now() / 60000);
+
+  // 1) Try GitHub Releases API directly (fast 3.5s timeout)
+  try {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 3500);
+    try {
+      const apiUrl = tag
+        ? `https://api.github.com/repos/${owner}/${repoName}/releases/tags/${tag}`
+        : `https://api.github.com/repos/${owner}/${repoName}/releases/latest`;
+      const resp = await appFetch(apiUrl, {
+        headers: {
+          Accept: "application/vnd.github+json",
+          "User-Agent": "YanheTerminal-Updater/1.0",
+        },
+        signal: ctrl.signal,
+      });
+      if (resp.ok) {
+        const data = (await resp.json()) as { body?: unknown };
+        const formatted = formatReleaseNotesText(data?.body);
+        if (formatted) return formatted;
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    // Fallback to mirrored RELEASE_NOTES.md
+  }
+
+  // 2) Fallback: race mirrors for tagged RELEASE_NOTES.md (works well in China)
+  try {
+    const ref = tag || "main";
+    const rawNotesUrl = `https://raw.githubusercontent.com/${owner}/${repoName}/${ref}/RELEASE_NOTES.md?t=${cacheBust}`;
+    const notesRaced = await raceFetchVerified(
+      rawNotesUrl,
+      mirrorPrefix,
+      async (resp) => {
+        const text = await resp.text();
+        if (!text || /^\s*</.test(text)) return null;
+        const formatted = formatReleaseNotesText(text);
+        return formatted || null;
+      },
+      4500
+    );
+    if (notesRaced?.data) return notesRaced.data;
+  } catch {
+    // Leave caller fallback intact
+  }
+
+  return "";
+}
+
 autoUpdater.on("download-progress", (info) => {
   sendUpdateEvent({
     type: "progress",
@@ -644,12 +704,14 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
       const manifest = raced.data;
       const remoteVer = String(manifest?.version || "").trim();
       if (remoteVer && compareSemver(remoteVer, localVersion) <= 0) {
+        const notes = await fetchLatestReleaseNotes(owner, repoName, remoteVer, fastPrefix ?? mirrorPrefix);
         return {
           ok: true,
           local_version: localVersion,
           remote_version: remoteVer,
           has_update: false,
           update_kind: "none",
+          release_notes: notes,
           message: `当前已是最新版本 (v${localVersion})`,
         };
       }
@@ -662,6 +724,7 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
       ) {
         const rawZipUrl = `https://github.com/${owner}/${repoName}/releases/download/v${remoteVer}/${manifest.file}`;
         const sizeMb = Number(((manifest.size || 0) / (1024 * 1024)).toFixed(2));
+        const fetchedNotes = await fetchLatestReleaseNotes(owner, repoName, remoteVer, fastPrefix ?? mirrorPrefix);
         pendingUiBundle = {
           version: remoteVer,
           base_hash: String(manifest.base_hash),
@@ -676,7 +739,8 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
           has_update: true,
           update_kind: "ui_bundle",
           bundle_size_mb: sizeMb,
-          release_notes: `轻量界面极速更新（约 ${sizeMb} MB，底层引擎无变动，无需重下完整安装包）`,
+          release_notes:
+            fetchedNotes || `轻量界面极速更新（约 ${sizeMb} MB，底层引擎无变动，无需重下完整安装包）`,
           message: `发现轻量界面更新 v${remoteVer}（约 ${sizeMb} MB，秒级安装）`,
         };
       }
@@ -714,13 +778,20 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
         size: yml.size,
       };
     }
+    const fetchedNotes = await fetchLatestReleaseNotes(
+      owner,
+      repoName,
+      remoteVer,
+      ymlRaced.prefix ?? mirrorPrefix
+    );
     return {
       ok: true,
       local_version: localVersion,
       remote_version: remoteVer,
       has_update: hasUpdate,
       update_kind: hasUpdate ? "full_installer" : "none",
-      release_notes: "GitHub Releases 完整安装包更新（支持多段并发高速下载）",
+      release_notes:
+        fetchedNotes || (hasUpdate ? "GitHub Releases 完整安装包更新（支持多段并发高速下载）" : ""),
       message: hasUpdate
         ? `发现完整安装包新版本 v${remoteVer}（含底层引擎更新）`
         : `当前已是最新版本 (v${localVersion})`,

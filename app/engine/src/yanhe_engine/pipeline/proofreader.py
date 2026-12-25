@@ -49,6 +49,13 @@ def delete_slide(session_dir: Path, slide_id: str) -> dict[str, Any]:
         remaining.append(sl)
     data["slides"] = remaining
     _save_slides_index(session_dir, data)
+    # Clean up favorite entry for the deleted slide to avoid dead references
+    fav_file = session_dir / "slides" / "favorites.json"
+    if fav_file.exists():
+        favs = load_json_or(fav_file, {})
+        if isinstance(favs, dict) and slide_id in favs:
+            favs.pop(slide_id, None)
+            fav_file.write_text(json.dumps(favs, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
     return data
 
 

@@ -394,3 +394,117 @@ def api_save_slide_annotation(body: dict[str, Any]) -> dict[str, Any]:
     ann_file.write_text(json.dumps(current, ensure_ascii=False), encoding="utf-8")
     return {"status": "saved", "slide_id": slide_id, "count": len(current)}
 
+
+def _extract_fav_title(ocr_text: str) -> str:
+    for line in (ocr_text or "").splitlines():
+        clean = line.strip()
+        if len(clean) >= 2 and not all(c.isdigit() or c in " -./\\|" for c in clean):
+            return clean[:80]
+    return ""
+
+
+@router.get("/api/slides/favorites")
+def api_get_slide_favorites(session_dir: str = Query(...)) -> dict[str, Any]:
+    from yanhe_engine.kernel.jsonio import load_json_or
+
+    sdir = ctx.assert_in_root(session_dir)
+    fav_file = sdir / "slides" / "favorites.json"
+    data = load_json_or(fav_file, {}) if fav_file.exists() else {}
+    return {"session_dir": str(sdir), "favorites": data if isinstance(data, dict) else {}}
+
+
+@router.post("/api/slides/favorites")
+def api_save_slide_favorite(body: dict[str, Any]) -> dict[str, Any]:
+    from datetime import datetime
+    from yanhe_engine.kernel.jsonio import load_json_or
+
+    sdir = ctx.assert_in_root(str(body.get("session_dir", "")))
+    slide_id = str(body.get("slide_id", "")).strip()
+    if not slide_id:
+        raise HTTPException(status_code=400, detail="缺少 slide_id")
+    starred = bool(body.get("starred", True))
+    note_provided = "note" in body and body["note"] is not None
+    note_val = str(body.get("note") or "").strip()[:300]
+
+    fav_file = sdir / "slides" / "favorites.json"
+    fav_file.parent.mkdir(parents=True, exist_ok=True)
+    current = load_json_or(fav_file, {}) if fav_file.exists() else {}
+    if not isinstance(current, dict):
+        current = {}
+    if starred:
+        prev = current.get(slide_id) if isinstance(current.get(slide_id), dict) else {}
+        current[slide_id] = {
+            "note": note_val if note_provided else str(prev.get("note") or ""),
+            "created_at": str(prev.get("created_at") or datetime.now().isoformat(timespec="seconds")),
+        }
+    else:
+        current.pop(slide_id, None)
+    fav_file.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8", newline="\n")
+    return {"status": "saved", "slide_id": slide_id, "favorites": current, "count": len(current)}
+
+
+@router.get("/api/course/slides/favorites")
+def api_get_course_slide_favorites(course_dir: str = Query(...)) -> dict[str, Any]:
+    from yanhe_engine.kernel.exam_prep import _iter_sorted_sessions
+    from yanhe_engine.kernel.jsonio import load_json_or
+
+    cdir = ctx.assert_in_root(course_dir)
+    items: list[dict[str, Any]] = []
+    for sess_dir, meta in _iter_sorted_sessions(cdir):
+        slides_dir = sess_dir / "slides"
+        fav_file = slides_dir / "favorites.json"
+        if not fav_file.exists():
+            continue
+        favs = load_json_or(fav_file, {})
+        if not isinstance(favs, dict) or not favs:
+            continue
+        idx_file = slides_dir / "slides_index.json"
+        idx_data = load_json_or(idx_file, {}) if idx_file.exists() else {}
+        slides = idx_data.get("slides", []) if isinstance(idx_data, dict) else []
+        if not isinstance(slides, list):
+            continue
+        session_label = str(meta.get("primary_title") or meta.get("label") or sess_dir.name).strip()
+        for idx, sl in enumerate(slides):
+            if not isinstance(sl, dict):
+                continue
+            sid = str(sl.get("slide_id") or "").strip()
+            if not sid or sid not in favs:
+                continue
+            img_name = str(sl.get("image") or f"{sid}.png").strip()
+            if not (slides_dir / img_name).is_file():
+                continue
+            fav_meta = favs.get(sid) if isinstance(favs.get(sid), dict) else {}
+            segs = sl.get("segments") if isinstance(sl.get("segments"), list) else []
+            start_sec = float(segs[0].get("start_sec") or 0.0) if segs and isinstance(segs[0], dict) else 0.0
+            items.append(
+                {
+                    "session_dir": str(sess_dir),
+                    "session_folder": sess_dir.name,
+                    "session_label": session_label,
+                    "slide_id": sid,
+                    "slide_index": idx + 1,
+                    "image": img_name,
+                    "title": _extract_fav_title(str(sl.get("ocr_text") or "")),
+                    "start_sec": start_sec,
+                    "note": str(fav_meta.get("note") or ""),
+                    "created_at": str(fav_meta.get("created_at") or ""),
+                }
+            )
+    return {"course_dir": str(cdir), "count": len(items), "items": items}
+
+
+@router.post("/api/course/slides/export-favorites-handout")
+def api_export_course_favorites_handout(body: dict[str, Any]) -> dict[str, Any]:
+    from yanhe_engine.kernel.handout import generate_course_favorites_handout_pdf
+
+    cdir = ctx.assert_in_root(str(body.get("course_dir", "")))
+    grid = str(body.get("grid", "2x2"))
+    if grid not in {"1x1", "2x2", "3x2"}:
+        grid = "2x2"
+    invert_ink = bool(body.get("invert_ink", True))
+    try:
+        out_path = generate_course_favorites_handout_pdf(cdir, grid=grid, invert_ink=invert_ink)  # type: ignore[arg-type]
+    except (FileNotFoundError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"status": "exported", "path": str(out_path)}
+

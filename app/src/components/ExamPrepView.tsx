@@ -21,6 +21,7 @@ import {
   Save,
   Search,
   Sparkles,
+  Star,
   Upload,
   X,
 } from "lucide-react";
@@ -32,6 +33,9 @@ import type { BannerTone, ExamPrepOverview, ExamPrepSessionItem } from "../store
 
 const QuestionBankPanel = lazy(() =>
   import("./examPrep/QuestionBankPanel").then((m) => ({ default: m.QuestionBankPanel }))
+);
+const FavoriteSlidesPanel = lazy(() =>
+  import("./examPrep/FavoriteSlidesPanel").then((m) => ({ default: m.FavoriteSlidesPanel }))
 );
 
 interface ExamPrepViewProps {
@@ -262,11 +266,11 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
   useEffect(() => {
     if (!overview) return;
     setDateInput(overview.exam_date || "");
-    if (selectedView !== "cheatsheet" && selectedView !== "qbank") {
+    if (selectedView !== "cheatsheet" && selectedView !== "qbank" && selectedView !== "favorites") {
       const exists = overview.sessions.some((s) => s.session_dir === selectedView);
       if (!exists && overview.sessions.length > 0) {
         const saved = readCourseSavedView(overview.course_dir);
-        if (saved === "cheatsheet" || saved === "qbank" || overview.sessions.some((s) => s.session_dir === saved)) {
+        if (saved === "cheatsheet" || saved === "qbank" || saved === "favorites" || overview.sessions.some((s) => s.session_dir === saved)) {
           setSelectedView(saved);
         } else {
           const firstReady = overview.sessions.find((s) => s.has_compact) || overview.sessions[0];
@@ -301,7 +305,7 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
   }, [selectedCourseDir, selectedView, draft, pendingScrollTarget]);
 
   const activeSession: ExamPrepSessionItem | null = useMemo(() => {
-    if (!overview || selectedView === "cheatsheet" || selectedView === "qbank") return null;
+    if (!overview || selectedView === "cheatsheet" || selectedView === "qbank" || selectedView === "favorites") return null;
     return overview.sessions.find((s) => s.session_dir === selectedView) ?? null;
   }, [overview, selectedView]);
 
@@ -621,17 +625,17 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                if (selectedView === "qbank") {
+                if (selectedView === "qbank" || selectedView === "favorites") {
                   setSelectedView(overview?.sessions?.[0]?.session_dir || "cheatsheet");
                 }
               }}
               className={`relative z-10 px-4 py-1.5 font-medium transition-colors ${
-                selectedView !== "qbank"
+                selectedView !== "qbank" && selectedView !== "favorites"
                   ? "font-semibold text-[var(--rl-signal-ink)]"
                   : "text-[var(--rl-ink-2)] hover:text-[var(--rl-ink)]"
               }`}
             >
-              {selectedView !== "qbank" && (
+              {selectedView !== "qbank" && selectedView !== "favorites" && (
                 <motion.span
                   layoutId="examPrepPrimaryTabIndicator"
                   transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
@@ -658,6 +662,25 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
               )}
               <ListChecks className="h-3.5 w-3.5" />
               题库专训
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedView("favorites")}
+              className={`relative z-10 flex items-center gap-1.5 px-3.5 py-1.5 font-semibold transition-colors ${
+                selectedView === "favorites"
+                  ? "text-[var(--rl-signal-ink)]"
+                  : "text-[var(--rl-ink-2)] hover:text-[var(--rl-accent)]"
+              }`}
+            >
+              {selectedView === "favorites" && (
+                <motion.span
+                  layoutId="examPrepPrimaryTabIndicator"
+                  transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+                  className="absolute inset-0 -z-10 bg-[var(--rl-accent)]"
+                />
+              )}
+              <Star className={`h-3.5 w-3.5 ${selectedView === "favorites" ? "fill-current" : ""}`} />
+              收藏 PPT
             </button>
           </div>
 
@@ -862,7 +885,7 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
         </div>
       )}
 
-      {/* Main Split Workspace / Full-Width QBank */}
+      {/* Main Split Workspace / Full-Width QBank / Favorites */}
       {selectedView === "qbank" ? (
         <div className="flex min-h-0 flex-1 flex-col">
           <Suspense
@@ -877,6 +900,23 @@ export const ExamPrepView: React.FC<ExamPrepViewProps> = ({
               courseName={overview?.course_name || courses.find((c: any) => c.path === selectedCourseDir)?.course_name || ""}
               sessions={overview?.sessions ?? []}
               cheatsheetMarkdown={overview?.cheatsheet_markdown || ""}
+              onOpenInWorkbench={onOpenInWorkbench}
+              onNotifyInfo={onNotifyInfo}
+            />
+          </Suspense>
+        </div>
+      ) : selectedView === "favorites" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <Suspense
+            fallback={
+              <RhinePanelFrame className="p-12 text-center text-sm text-[var(--rl-muted)]">
+                正在载入收藏 PPT 面板...
+              </RhinePanelFrame>
+            }
+          >
+            <FavoriteSlidesPanel
+              courseDir={selectedCourseDir}
+              courseName={overview?.course_name || courses.find((c: any) => c.path === selectedCourseDir)?.course_name || ""}
               onOpenInWorkbench={onOpenInWorkbench}
               onNotifyInfo={onNotifyInfo}
             />

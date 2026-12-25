@@ -1,9 +1,14 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight, Eraser, Highlighter, Move, PenTool, RotateCcw, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
+import { ChevronLeft, ChevronRight, Eraser, Highlighter, Move, PenTool, RotateCcw, Star, Trash2, Undo2, X, ZoomIn, ZoomOut } from "lucide-react";
 import { TechTooltip } from "../TechTooltip";
 import type { SessionDetail } from "../WorkbenchView";
+
+export interface SlideFavoriteMeta {
+  note?: string;
+  created_at?: string;
+}
 
 interface SlideLightboxModalProps {
   engineUrl: string;
@@ -12,6 +17,8 @@ interface SlideLightboxModalProps {
   setLightboxIndex: React.Dispatch<React.SetStateAction<number | null>>;
   slideImgVer: number;
   annotations: Record<string, string>;
+  favorites: Record<string, SlideFavoriteMeta>;
+  onToggleFavorite: (slideId: string, starred?: boolean, note?: string) => void;
   onUpdateAnnotation: (slideId: string, dataUrl: string) => void;
   onSelectSlide: (slideIndex: number) => void;
 }
@@ -23,6 +30,8 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
   setLightboxIndex,
   slideImgVer,
   annotations,
+  favorites,
+  onToggleFavorite,
   onUpdateAnnotation,
   onSelectSlide,
 }) => {
@@ -33,6 +42,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
   const [annotError, setAnnotError] = useState<string | null>(null);
   const [canUndo, setCanUndo] = useState(false);
   const [activeStepIdx, setActiveStepIdx] = useState<number | null>(null);
+  const [favNoteDraft, setFavNoteDraft] = useState("");
 
   const draggingPanRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const drawingRef = useRef(false);
@@ -59,6 +69,8 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
     setCanUndo(false);
     setAnnotError(null);
     setActiveStepIdx(null);
+    const sid = lightboxIndex !== null ? sessionDetail.slides[lightboxIndex]?.slide_id : "";
+    setFavNoteDraft(sid ? favorites[sid]?.note ?? "" : "");
   }, [lightboxIndex]);
 
   const drawSmoothStroke = (
@@ -213,7 +225,11 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
       setLightboxIndex(total - 1);
     }
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+        if (inEditable) return;
         e.preventDefault();
         handleUndoAnnotation();
       } else if (e.key === "Escape") {
@@ -222,7 +238,11 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
         } else {
           setLightboxIndex(null);
         }
-      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "5") {
+      } else if (!inEditable && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        const cur = sessionDetail.slides[lightboxIndex];
+        if (cur) onToggleFavorite(cur.slide_id);
+      } else if (!inEditable && !e.ctrlKey && !e.metaKey && !e.altKey && e.key >= "1" && e.key <= "5") {
         e.preventDefault();
         const toolMap: Record<string, "pan" | "red" | "blue" | "highlight" | "eraser"> = {
           "1": "pan",
@@ -232,17 +252,17 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
           "5": "eraser",
         };
         setAnnotTool(toolMap[e.key]);
-      } else if (e.key === "ArrowLeft") {
+      } else if (!inEditable && e.key === "ArrowLeft") {
         e.preventDefault();
         setLightboxIndex((i) => (i === null ? null : Math.max(0, i - 1)));
-      } else if (e.key === "ArrowRight") {
+      } else if (!inEditable && e.key === "ArrowRight") {
         e.preventDefault();
         setLightboxIndex((i) => (i === null ? null : Math.min(total - 1, i + 1)));
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [lightboxIndex, sessionDetail.slides.length, annotTool]);
+  }, [lightboxIndex, sessionDetail.slides, annotTool, onToggleFavorite]);
 
   if (typeof document === "undefined") return null;
 
@@ -311,6 +331,26 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                {(() => {
+                  const curSlide = sessionDetail.slides[lightboxIndex];
+                  const isFav = Boolean(favorites[curSlide.slide_id]);
+                  return (
+                    <TechTooltip compact label={isFav ? "取消收藏此页" : "收藏此页重点 PPT"} shortcut="S">
+                      <button
+                        type="button"
+                        onClick={() => onToggleFavorite(curSlide.slide_id)}
+                        className={`flex h-7 items-center gap-1 border px-2 text-[11px] font-semibold transition-colors ${
+                          isFav
+                            ? "border-[var(--rl-accent)] bg-[var(--rl-accent)] text-[var(--rl-signal-ink)]"
+                            : "border-[var(--rl-line)] bg-[var(--rl-field)] text-[var(--rl-ink-2)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)]"
+                        }`}
+                      >
+                        <Star className={`h-3 w-3 ${isFav ? "fill-current" : ""}`} />
+                        <span>{isFav ? "已收藏" : "收藏"}</span>
+                      </button>
+                    </TechTooltip>
+                  );
+                })()}
                 <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)]">
                   <TechTooltip compact label="上一页" shortcut="←">
                     <button
@@ -682,6 +722,30 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                 </button>
               )}
             </div>
+            {favorites[sessionDetail.slides[lightboxIndex].slide_id] && (
+              <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--rl-line)] pt-2">
+                <Star className="h-3.5 w-3.5 shrink-0 fill-current text-[var(--rl-accent)]" />
+                <span className="shrink-0 font-mono-tech text-[10px] font-bold text-[var(--rl-accent)]">
+                  NOTE // 收藏备注
+                </span>
+                <input
+                  type="text"
+                  value={favNoteDraft}
+                  onChange={(e) => setFavNoteDraft(e.target.value)}
+                  onBlur={() => {
+                    const sid = sessionDetail.slides[lightboxIndex]?.slide_id;
+                    if (sid) onToggleFavorite(sid, true, favNoteDraft.trim());
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  placeholder="记一句重点提示（如：期末必背图、推导常考），回车或失焦自动保存"
+                  className="h-7 min-w-0 flex-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-2 text-[11px] text-[var(--rl-ink)] outline-none focus:border-[var(--rl-accent)]"
+                />
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}

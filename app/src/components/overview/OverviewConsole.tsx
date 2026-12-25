@@ -694,6 +694,11 @@ export const OverviewConsole: React.FC<OverviewConsoleProps> = ({
           </AnimatePresence>
 
           <div className="mt-4 flex flex-wrap items-center gap-3.5 border border-[var(--rl-line)] bg-[var(--rl-surface-soft)]/60 px-3.5 py-2 text-xs">
+            {!pipelineOptions.transcribeAsr && pipelineOptions.generateNotes && (
+              <div className="order-last w-full border-t border-[var(--rl-warn-line)] pt-1.5 font-mono-tech text-[11px] text-[var(--rl-warn)]">
+                NOTE // 未勾选语音转写，将仅基于 PPT 画面文字整理笔记（不含老师口述讲解）
+              </div>
+            )}
             <TechTooltip termKey="pipeline_steps" indicator>
               <span className="font-mono-tech text-[11px] font-semibold text-[var(--rl-muted)]">
                 本次启用流程:
