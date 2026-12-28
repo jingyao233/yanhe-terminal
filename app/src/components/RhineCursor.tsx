@@ -91,8 +91,37 @@ export const RhineCursor: React.FC = () => {
     const lastClientPos = { x: -1, y: -1 };
     let lastTarget: EventTarget | null = null;
     let rafId = 0;
+    let cursorRefreshRaf = 0;
     let probeTimer = 0;
     let pulseTimer = 0;
+
+    // Force Windows Chromium to discard any stale IDC_ARROW cached across native file/folder dialogs.
+    const refreshNativeCursorHide = () => {
+      const root = document.documentElement;
+      if (root.dataset.rhineCursor !== "true") return;
+      root.dataset.rhineCursor = "false";
+      void root.offsetHeight;
+      root.dataset.rhineCursor = "true";
+      if (cursorRefreshRaf) cancelAnimationFrame(cursorRefreshRaf);
+      cursorRefreshRaf = requestAnimationFrame(() => {
+        cursorRefreshRaf = 0;
+        if (root.dataset.rhineCursor === "true") {
+          root.style.setProperty("cursor", "none", "important");
+        }
+      });
+    };
+
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "visible") {
+        refreshNativeCursorHide();
+        scheduleReprobe();
+      }
+    };
+
+    const onWindowFocus = () => {
+      refreshNativeCursorHide();
+      scheduleReprobe();
+    };
 
     const updateModeFromTarget = (el: HTMLElement | null) => {
       if (el === lastTarget) return;
@@ -196,17 +225,25 @@ export const RhineCursor: React.FC = () => {
     window.addEventListener("pointermove", onMove, { passive: true, capture: true });
     window.addEventListener("pointerdown", onDown, { passive: true, capture: true });
     window.addEventListener("pointerup", onUp, { passive: true, capture: true });
+    window.addEventListener("focus", onWindowFocus, { passive: true });
+    document.addEventListener("visibilitychange", onVisibilityChange, { passive: true });
+    document.documentElement.addEventListener("pointerenter", refreshNativeCursorHide, { passive: true });
     window.addEventListener("scroll", scheduleReprobe, { passive: true, capture: true });
     window.addEventListener("keyup", scheduleReprobe, { passive: true });
     window.addEventListener("resize", scheduleReprobe, { passive: true });
     window.addEventListener("yh-cursor-proxy", onProxy);
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (cursorRefreshRaf) cancelAnimationFrame(cursorRefreshRaf);
       if (probeTimer) window.clearTimeout(probeTimer);
       window.clearTimeout(pulseTimer);
+      document.documentElement.style.removeProperty("cursor");
       window.removeEventListener("pointermove", onMove, { capture: true });
       window.removeEventListener("pointerdown", onDown, { capture: true });
       window.removeEventListener("pointerup", onUp, { capture: true });
+      window.removeEventListener("focus", onWindowFocus);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      document.documentElement.removeEventListener("pointerenter", refreshNativeCursorHide);
       window.removeEventListener("scroll", scheduleReprobe, { capture: true });
       window.removeEventListener("keyup", scheduleReprobe);
       window.removeEventListener("resize", scheduleReprobe);

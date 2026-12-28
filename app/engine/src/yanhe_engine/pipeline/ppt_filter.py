@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import difflib
+import hashlib
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -469,11 +470,8 @@ def _merge_slide_segments(
         else:
             merged.append(SlideSegment(start_sec=s0, end_sec=e0))
     if min_revisit_sec > 0.0 and len(merged) > 1:
-        kept = [s for s in merged if (s.end_sec - s.start_sec) >= min_revisit_sec]
-        if kept:
-            return kept
-        longest = max(merged, key=lambda s: s.end_sec - s.start_sec)
-        return [longest]
+        # 始终保留首次出现段（ordered[0]），仅剪除后续出现的短毛刺回看段，防止页码时间轴倒退。
+        return [merged[0]] + [s for s in merged[1:] if (s.end_sec - s.start_sec) >= min_revisit_sec]
     return merged
 
 
@@ -644,30 +642,69 @@ class GlobalSlideDeduplicator:
                 raw = slide.image_path.read_bytes()
             if not raw:
                 return None
+
+            raw_digest = hashlib.sha1(raw).hexdigest()
+            # 跳过与已归档步骤完全相同的图片（防重复归档同一帧）
+            for existing in slide.steps:
+                if existing.get("sha1") == raw_digest:
+                    return None
+                rel_ex = str(existing.get("image") or "")
+                if rel_ex:
+                    ex_path = slide.image_path.parent / rel_ex
+                    if ex_path.exists():
+                        try:
+                            if hashlib.sha1(ex_path.read_bytes()).hexdigest() == raw_digest:
+                                existing["sha1"] = raw_digest
+                                return None
+                        except Exception:
+                            pass
+
             steps_dir = slide.image_path.parent / "steps"
             steps_dir.mkdir(parents=True, exist_ok=True)
-            next_idx = len(slide.steps) + 1
-            step_name = f"{slide.slide_id}_s{next_idx:02d}.png"
+
+            # 单调递增文件序号：从已有记录与磁盘文件名取最大值 + 1，绝不因 pop 导致反复覆盖 _s07.png。
+            max_seq = 0
+            seq_re = re.compile(rf"^{re.escape(slide.slide_id)}_s(\d+)\.png$")
+            for existing in slide.steps:
+                rel_name = Path(str(existing.get("image") or "")).name
+                m = seq_re.match(rel_name)
+                if m:
+                    max_seq = max(max_seq, int(m.group(1)))
+            for f in steps_dir.glob(f"{slide.slide_id}_s*.png"):
+                m = seq_re.match(f.name)
+                if m:
+                    max_seq = max(max_seq, int(m.group(1)))
+            next_seq = max_seq + 1
+
+            step_name = f"{slide.slide_id}_s{next_seq:02d}.png"
             step_path = steps_dir / step_name
             step_path.write_bytes(raw)
             s0 = float(start_sec) if start_sec is not None else (slide.segments[0].start_sec if slide.segments else 0.0)
             e0 = float(end_sec) if end_sec is not None else (slide.segments[-1].end_sec if slide.segments else s0)
+            is_auto_label = not label or bool(re.fullmatch(r"步\s*\d+", label.strip()))
             slide.steps.append(
                 {
                     "image": f"steps/{step_name}",
                     "start_sec": round(s0, 2),
                     "end_sec": round(e0, 2),
-                    "label": label or f"步 {next_idx}",
+                    "label": label or f"步 {len(slide.steps) + 1}",
+                    "sha1": raw_digest,
+                    "_auto_label": is_auto_label,
                 }
             )
-            # Keep the first step and the most recent steps within budget.
+            # 保留首步与最近步骤，超出上限时淘汰索引 1（第 2 步），仅在无其他引用时删除磁盘文件。
             while len(slide.steps) > max_steps:
                 drop_item = slide.steps.pop(1)
                 drop_rel = str(drop_item.get("image") or "")
-                if drop_rel:
+                still_used = any(str(it.get("image") or "") == drop_rel for it in slide.steps)
+                if drop_rel and not still_used:
                     drop_p = slide.image_path.parent / drop_rel
                     if drop_p.exists():
                         drop_p.unlink(missing_ok=True)
+            # 按当前保留顺序重整自动编号标签为连续的 步 1 ~ 步 N。
+            for i, it in enumerate(slide.steps, start=1):
+                if it.get("_auto_label", True) or re.fullmatch(r"步\s*\d+", str(it.get("label") or "").strip()):
+                    it["label"] = f"步 {i}"
             return f"steps/{step_name}"
         except Exception:
             return None
@@ -832,6 +869,69 @@ class GlobalSlideDeduplicator:
         self.slides = kept
         return len(removed)
 
+    def prune_video_fragment_slides(
+        self,
+        confirmed_video_spans: list[dict[str, float]],
+        *,
+        edge_pad_sec: float = 1.0,
+        max_frag_dur_sec: float = 12.0,
+    ) -> int:
+        """Drop short-lived subtitle fragments captured strictly inside confirmed video playback spans.
+
+        保护规则：
+        - 仅删除仅有 1 个时间段且总驻留 <= max_frag_dur_sec 的观察页；
+        - 首次出现起点必须严格落在已确认视频区间 [start + edge_pad, end - edge_pad] 内，
+          确保视频播放前就已经显示的宿主 PPT 页 100% 保留。
+        """
+        if not confirmed_video_spans or not self.slides:
+            return 0
+        kept: list[CanonicalSlide] = []
+        removed: list[CanonicalSlide] = []
+        for slide in self.slides:
+            is_frag = False
+            if len(slide.segments) == 1:
+                seg = slide.segments[0]
+                dur = max(0.0, float(seg.end_sec) - float(seg.start_sec))
+                st = float(seg.start_sec)
+                if dur <= max_frag_dur_sec:
+                    for sp in confirmed_video_spans:
+                        vs = float(sp["start_sec"]) + edge_pad_sec
+                        ve = float(sp["end_sec"]) - edge_pad_sec
+                        if ve > vs and vs <= st <= ve:
+                            is_frag = True
+                            break
+            if is_frag:
+                removed.append(slide)
+            else:
+                kept.append(slide)
+        if not removed or not kept:
+            return 0
+
+        for slide in removed:
+            try:
+                if slide.image_path.exists():
+                    slide.image_path.unlink(missing_ok=True)
+                for st_item in slide.steps or []:
+                    rel = str(st_item.get("image") or "")
+                    if rel:
+                        (slide.image_path.parent / rel).unlink(missing_ok=True)
+            except Exception:
+                pass
+
+        for idx, slide in enumerate(kept, start=1):
+            new_id = f"slide_{idx:03d}"
+            new_path = slide.image_path.parent / f"{new_id}.png"
+            if slide.image_path != new_path and slide.image_path.exists():
+                try:
+                    slide.image_path.replace(new_path)
+                except Exception:
+                    new_path = slide.image_path
+            slide.slide_id = new_id
+            slide.image_path = new_path
+
+        self.slides = kept
+        return len(removed)
+
     def prune_transient_slides(self, min_duration_sec: float = 1.2) -> int:
         """Remove short-lived blank/transition flash slides while keeping text-bearing slides."""
         if len(self.slides) <= 1:
@@ -853,6 +953,69 @@ class GlobalSlideDeduplicator:
             try:
                 if slide.image_path.exists():
                     slide.image_path.unlink()
+            except Exception:
+                pass
+
+        for idx, slide in enumerate(kept, start=1):
+            new_id = f"slide_{idx:03d}"
+            new_path = slide.image_path.parent / f"{new_id}.png"
+            if slide.image_path != new_path and slide.image_path.exists():
+                try:
+                    slide.image_path.replace(new_path)
+                except Exception:
+                    new_path = slide.image_path
+            slide.slide_id = new_id
+            slide.image_path = new_path
+
+        self.slides = kept
+        return len(removed)
+
+    def prune_video_fragment_slides(
+        self,
+        confirmed_video_spans: list[dict[str, float]],
+        *,
+        edge_pad_sec: float = 1.0,
+        max_frag_dur_sec: float = 12.0,
+    ) -> int:
+        """Drop short-lived subtitle fragments captured strictly inside confirmed video playback spans.
+
+        保护规则：
+        - 仅删除仅有 1 个时间段且总驻留 <= max_frag_dur_sec 的观察页；
+        - 首次出现起点必须严格落在已确认视频区间 [start + edge_pad, end - edge_pad] 内，
+          确保视频播放前就已经显示的宿主 PPT 页 100% 保留。
+        """
+        if not confirmed_video_spans or not self.slides:
+            return 0
+        kept: list[CanonicalSlide] = []
+        removed: list[CanonicalSlide] = []
+        for slide in self.slides:
+            is_frag = False
+            if len(slide.segments) == 1:
+                seg = slide.segments[0]
+                dur = max(0.0, float(seg.end_sec) - float(seg.start_sec))
+                st = float(seg.start_sec)
+                if dur <= max_frag_dur_sec:
+                    for sp in confirmed_video_spans:
+                        vs = float(sp["start_sec"]) + edge_pad_sec
+                        ve = float(sp["end_sec"]) - edge_pad_sec
+                        if ve > vs and vs <= st <= ve:
+                            is_frag = True
+                            break
+            if is_frag:
+                removed.append(slide)
+            else:
+                kept.append(slide)
+        if not removed or not kept:
+            return 0
+
+        for slide in removed:
+            try:
+                if slide.image_path.exists():
+                    slide.image_path.unlink(missing_ok=True)
+                for st_item in slide.steps or []:
+                    rel = str(st_item.get("image") or "")
+                    if rel:
+                        (slide.image_path.parent / rel).unlink(missing_ok=True)
             except Exception:
                 pass
 

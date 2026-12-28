@@ -4,8 +4,8 @@ contextBridge.exposeInMainWorld("yanheDesktop", {
   minimize: () => ipcRenderer.invoke("window:minimize"),
   maximize: () => ipcRenderer.invoke("window:maximize"),
   close: () => ipcRenderer.invoke("window:close"),
-  pickFile: (filters?: { name: string; extensions: string[] }[]) =>
-    ipcRenderer.invoke("dialog:pick-file", filters),
+  pickFile: (filters?: { name: string; extensions: string[] }[], multi?: boolean) =>
+    ipcRenderer.invoke("dialog:pick-file", filters, multi),
   pickDirectory: () => ipcRenderer.invoke("dialog:pick-directory"),
   openPath: (targetPath: string) => ipcRenderer.invoke("shell:open-path", targetPath),
   openExternal: (url: string) => ipcRenderer.invoke("shell:open-external", url),

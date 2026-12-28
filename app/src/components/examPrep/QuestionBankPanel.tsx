@@ -148,7 +148,12 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
   });
   const [sheetAnswers, setSheetAnswers] = useState<Record<string, string>>({});
   const [sheetRevealed, setSheetRevealed] = useState<Record<string, boolean>>({});
+  const [sheetPage, setSheetPage] = useState(0);
+  const SHEET_PAGE_SIZE = 30;
   const sheetRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pendingSheetScrollRef = useRef<string | null>(null);
+  const qbankImgUrl = (rel: string) =>
+    `${ENGINE_URL}/api/exam-prep/qbank/asset?course_dir=${encodeURIComponent(courseDir)}&rel_path=${encodeURIComponent(rel)}`;
 
   // Filters & custom study plans
   const [mode, setMode] = useState<"all" | "past_only" | "weak_only">("all");
@@ -188,8 +193,26 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
   const [paperYear, setPaperYear] = useState(String(new Date().getFullYear()));
   const [paperName, setPaperName] = useState("");
   const [paperText, setPaperText] = useState("");
-  const [paperFile, setPaperFile] = useState<File | null>(null);
+  const [paperFiles, setPaperFiles] = useState<File[]>([]);
+  const [paperFolderItems, setPaperFolderItems] = useState<
+    Array<{ file_path: string; filename: string; year: string; paper_name: string; is_image: boolean }>
+  >([]);
+  const [paperFolderPath, setPaperFolderPath] = useState("");
   const [forceVlm, setForceVlm] = useState(false);
+  const [showSourceImgs, setShowSourceImgs] = useState(true);
+  const [importProgress, setImportProgress] = useState<{
+    active: boolean;
+    current: number;
+    total: number;
+    percent: number;
+    stage: string;
+    fileName: string;
+    added: number;
+    skipped: number;
+    failed: number;
+    elapsedSec: number;
+    lastError: string;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const bundleImportRef = useRef<HTMLInputElement | null>(null);
 
@@ -400,12 +423,33 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
     if (idx >= 0) {
       setCursor(idx);
       if (viewMode === "sheet") {
+        const sheetIdx = filteredQuestions.findIndex((q) => q.id === qid);
+        if (sheetIdx >= 0) {
+          const targetPage = Math.floor(sheetIdx / SHEET_PAGE_SIZE);
+          if (targetPage !== sheetPage) {
+            pendingSheetScrollRef.current = qid;
+            setSheetPage(targetPage);
+            return;
+          }
+        }
         sheetRowRefs.current[qid]?.scrollIntoView({ behavior: "smooth", block: "start" });
       } else {
         resetCardUi();
       }
     }
   };
+
+  // Scroll to target question after sheet pagination switches pages
+  useEffect(() => {
+    if (viewMode !== "sheet") return;
+    const qid = pendingSheetScrollRef.current;
+    if (!qid) return;
+    pendingSheetScrollRef.current = null;
+    const timer = window.setTimeout(() => {
+      sheetRowRefs.current[qid]?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 30);
+    return () => window.clearTimeout(timer);
+  }, [sheetPage, viewMode]);
 
   const handleSaveCurrentPreset = () => {
     const label = `${mode === "past_only" ? "真题" : mode === "weak_only" ? "错题" : "题库"}${typeFilter !== "all" ? "·" + TYPE_LABEL[typeFilter] : ""}${starOnly ? "·收藏" : ""}${yearFilter !== "all" ? "·" + yearFilter : ""}`;
@@ -462,50 +506,402 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
     }
   };
 
-  const handleImportPastPaper = async () => {
-    if (!paperFile && !paperText.trim()) {
-      setErrorMsg("请先选择真题文件或粘贴试卷文本");
+  const inferMetaFromName = (name: string) => {
+    const stem = name.replace(/\.[^.]+$/, "").trim();
+    const ym = stem.match(/(?<!\d)(20[12]\d)(?!\d)/);
+    if (ym) setPaperYear(ym[1]);
+    if (stem) setPaperName(stem);
+  };
+
+  const handlePickPastPaperFiles = async () => {
+    const nativePick = window.yanheDesktop?.pickFile;
+    if (nativePick) {
+      const picked = await nativePick(
+        [{ name: "真题文档 / 图片", extensions: ["pdf", "docx", "pptx", "txt", "md", "png", "jpg", "jpeg", "webp", "bmp"] }],
+        true
+      );
+      const list = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (list.length === 0) return;
+      const items = list.map((fp) => {
+        const name = fp.split(/[\\/]/).pop() || fp;
+        const stem = name.replace(/\.[^.]+$/, "").trim();
+        const ym = stem.match(/(?<!\d)(20[12]\d)(?!\d)/);
+        return {
+          file_path: fp,
+          filename: name,
+          year: ym?.[1] || "",
+          paper_name: stem,
+          is_image: /\.(png|jpe?g|webp|bmp)$/i.test(name),
+        };
+      });
+      setPaperFolderItems(items);
+      setPaperFolderPath("");
+      setPaperFiles([]);
+      setPaperText("");
+      if (items.length === 1) {
+        if (items[0].year) setPaperYear(items[0].year);
+        if (items[0].paper_name) setPaperName(items[0].paper_name);
+      }
       return;
     }
-    setBusyText("正在拆解往年真题（可能需要 10～40 秒）...");
+    fileInputRef.current?.click();
+  };
+
+  const handlePickPastPaperFolder = async () => {
+    const picker = window.yanheDesktop?.pickDirectory;
+    if (!picker) {
+      setErrorMsg("当前环境不支持原生文件夹选择，请直接多选真题文件");
+      return;
+    }
+    const chosen = await picker();
+    if (!chosen) return;
     setErrorMsg(null);
+    setBusyText("正在扫描文件夹中的真题...");
     try {
-      let contentBase64 = "";
-      if (paperFile) {
-        const buf = new Uint8Array(await paperFile.arrayBuffer());
-        let bin = "";
-        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
-        contentBase64 = btoa(bin);
-      }
-      const res = await fetch(`${ENGINE_URL}/api/exam-prep/qbank/import-past-paper`, {
+      const res = await fetch(`${ENGINE_URL}/api/exam-prep/qbank/scan-folder`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          course_dir: courseDir,
-          filename: paperFile?.name || "",
-          paper_name: paperName.trim(),
-          year: paperYear.trim(),
-          raw_text: paperText.trim(),
-          content_base64: contentBase64,
-          force_vlm: forceVlm,
-        }),
+        body: JSON.stringify({ folder_path: chosen }),
       });
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new Error(json?.detail || `HTTP ${res.status}`);
-      if (json.overview) setData(json.overview);
-      setPaperModalOpen(false);
-      setPaperFile(null);
+      const items = Array.isArray(json?.files) ? json.files : [];
+      if (items.length === 0) {
+        setErrorMsg("所选文件夹下未找到支持的真题文件（PDF / Word / PPTX / TXT / MD / 图片）");
+        return;
+      }
+      setPaperFolderPath(chosen);
+      setPaperFolderItems(items);
+      setPaperFiles([]);
       setPaperText("");
-      setPaperName("");
-      setForceVlm(false);
-      setMode("past_only");
-      onNotifyInfo(`QBANK // ${json.used_vlm ? "视觉识图并" : ""}真题拆解完成：新增 ${json.added} 题（共 ${json.total} 题）`);
+      if (items.length === 1) {
+        if (items[0].year) setPaperYear(items[0].year);
+        if (items[0].paper_name) setPaperName(items[0].paper_name);
+      }
     } catch (e) {
-      setErrorMsg(toFriendlyError(e, "导入往年真题失败"));
+      setErrorMsg(toFriendlyError(e, "扫描真题文件夹失败"));
     } finally {
       setBusyText(null);
     }
   };
+
+  const handleImportPastPaper = async () => {
+    const tasks: Array<
+      | { kind: "path"; file_path: string; filename: string; year: string; paper_name: string }
+      | { kind: "file"; file: File; filename: string; year: string; paper_name: string }
+      | { kind: "text"; raw_text: string; filename: string; year: string; paper_name: string }
+    > = [];
+
+    if (paperFolderItems.length > 0) {
+      for (const it of paperFolderItems) {
+        tasks.push({
+          kind: "path",
+          file_path: it.file_path,
+          filename: it.filename,
+          year: it.year || paperYear.trim(),
+          paper_name: it.paper_name || "",
+        });
+      }
+    } else if (paperFiles.length > 0) {
+      for (const f of paperFiles) {
+        const stem = f.name.replace(/\.[^.]+$/, "").trim();
+        const ym = stem.match(/(?<!\d)(20[12]\d)(?!\d)/);
+        tasks.push({
+          kind: "file",
+          file: f,
+          filename: f.name,
+          year: paperFiles.length === 1 ? paperYear.trim() || ym?.[1] || "" : ym?.[1] || paperYear.trim(),
+          paper_name: paperFiles.length === 1 ? paperName.trim() || stem : stem,
+        });
+      }
+    } else if (paperText.trim()) {
+      tasks.push({
+        kind: "text",
+        raw_text: paperText.trim(),
+        filename: "",
+        year: paperYear.trim(),
+        paper_name: paperName.trim(),
+      });
+    } else {
+      setErrorMsg("请先选择真题文件夹、文件或粘贴试卷文本");
+      return;
+    }
+
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setImportProgress((prev) =>
+        prev && prev.active ? { ...prev, elapsedSec: Math.floor((Date.now() - startedAt) / 1000) } : prev
+      );
+    }, 500);
+
+    setBusyText("正在拆解往年真题...");
+    setErrorMsg(null);
+    let totalAdded = 0;
+    let totalSkipped = 0;
+    let totalFailed = 0;
+    let usedFastCount = 0;
+    let lastErr = "";
+    let lastOverview: QBankOverview | null = null;
+
+    setImportProgress({
+      active: true,
+      current: 0,
+      total: tasks.length,
+      percent: 4,
+      stage: "准备解析任务...",
+      fileName: tasks[0].filename || "粘贴文本",
+      added: 0,
+      skipped: 0,
+      failed: 0,
+      elapsedSec: 0,
+      lastError: "",
+    });
+
+    try {
+      for (let i = 0; i < tasks.length; i += 1) {
+        const t = tasks[i];
+        const basePct = Math.round((i / tasks.length) * 100);
+        setImportProgress({
+          active: true,
+          current: i + 1,
+          total: tasks.length,
+          percent: Math.max(6, Math.min(96, basePct + Math.round(50 / tasks.length))),
+          stage: t.kind === "path" ? "本地快解析 / 并发拆题中..." : "正在读取并拆题入库...",
+          fileName: t.filename || "粘贴文本",
+          added: totalAdded,
+          skipped: totalSkipped,
+          failed: totalFailed,
+          elapsedSec: Math.floor((Date.now() - startedAt) / 1000),
+          lastError: lastErr,
+        });
+        const jobId = `qb_${Date.now()}_${i}`;
+        const pollTimer = window.setInterval(() => {
+          void fetch(`${ENGINE_URL}/api/exam-prep/qbank/import-progress?job_id=${encodeURIComponent(jobId)}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((info) => {
+              if (!info || typeof info.percent !== "number") return;
+              const overallPct = Math.round(((i + info.percent / 100) / tasks.length) * 100);
+              setImportProgress((prev) =>
+                prev && prev.active
+                  ? {
+                      ...prev,
+                      current: i + 1,
+                      percent: Math.max(2, Math.min(99, overallPct)),
+                      stage: String(info.stage || prev.stage),
+                      fileName: t.filename || "粘贴文本",
+                    }
+                  : prev
+              );
+            })
+            .catch(() => {});
+        }, 400);
+        try {
+          let bodyPayload: Record<string, unknown> = {
+            course_dir: courseDir,
+            filename: t.filename,
+            paper_name: t.paper_name,
+            year: t.year,
+            force_vlm: forceVlm,
+            job_id: jobId,
+          };
+          if (t.kind === "path") {
+            bodyPayload.file_path = t.file_path;
+          } else if (t.kind === "file") {
+            const buf = new Uint8Array(await t.file.arrayBuffer());
+            let bin = "";
+            for (let k = 0; k < buf.length; k += 0x8000) {
+              bin += String.fromCharCode(...buf.subarray(k, k + 0x8000));
+            }
+            bodyPayload.content_base64 = btoa(bin);
+          } else {
+            bodyPayload.raw_text = t.raw_text;
+          }
+
+          const res = await fetch(`${ENGINE_URL}/api/exam-prep/qbank/import-past-paper`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(bodyPayload),
+          });
+          const json = await res.json().catch(() => null);
+          if (!res.ok) throw new Error(json?.detail || `HTTP ${res.status}`);
+          totalAdded += Number(json?.added || 0);
+          totalSkipped += Number(json?.skipped || 0);
+          if (json?.used_fast_parser) usedFastCount += 1;
+          if (json?.overview) {
+            lastOverview = json.overview;
+            setData(json.overview);
+          }
+        } catch (err) {
+          totalFailed += 1;
+          lastErr = `${t.filename || "文本"}：${toFriendlyError(err, "解析失败")}`;
+        } finally {
+          window.clearInterval(pollTimer);
+        }
+      }
+
+      setImportProgress({
+        active: false,
+        current: tasks.length,
+        total: tasks.length,
+        percent: 100,
+        stage: totalFailed > 0 ? `完成（${totalFailed} 份跳过）` : "全部拆题入库完成",
+        fileName: tasks.length > 1 ? `共 ${tasks.length} 份` : tasks[0].filename || "粘贴文本",
+        added: totalAdded,
+        skipped: totalSkipped,
+        failed: totalFailed,
+        elapsedSec: Math.floor((Date.now() - startedAt) / 1000),
+        lastError: lastErr,
+      });
+
+      if (totalAdded > 0 || (lastOverview && totalFailed === 0)) {
+        setMode("past_only");
+        onNotifyInfo(
+          `QBANK // 导入完成：新增 ${totalAdded} 题，跳过重复 ${totalSkipped} 题` +
+            (usedFastCount > 0 ? `（${usedFastCount} 份走本地极速解析）` : "") +
+            (totalFailed > 0 ? `，失败 ${totalFailed} 份` : "")
+        );
+      }
+      if (totalFailed === 0) {
+        setPaperModalOpen(false);
+        setPaperFiles([]);
+        setPaperFolderItems([]);
+        setPaperFolderPath("");
+        setPaperText("");
+        setPaperName("");
+        setForceVlm(false);
+        setImportProgress(null);
+      } else if (lastErr) {
+        setErrorMsg(lastErr);
+      }
+    } finally {
+      window.clearInterval(timer);
+      setBusyText(null);
+    }
+  };
+
+  const renderImportPaperModal = () => (
+    <AnimatePresence>
+      {paperModalOpen && (
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.18 }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm"
+        >
+          <motion.div
+            initial={{ opacity: 0, scale: 0.97, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.97, y: 6 }}
+            transition={{ duration: 0.22, ease: EASE }}
+            className="w-full max-w-xl border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 rl-modal-shadow"
+          >
+            <div className="mb-3 flex items-center justify-between border-b border-[var(--rl-line)] pb-2">
+              <div className="font-mono-tech text-xs font-bold">IMPORT // 导入往年真题 · {courseName}</div>
+              <button disabled={Boolean(busyText)} onClick={() => setPaperModalOpen(false)}><X className="h-4 w-4" /></button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <input value={paperYear} onChange={(e) => setPaperYear(e.target.value)} placeholder="年份，如 2024（可自动识别）" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
+              <input value={paperName} onChange={(e) => setPaperName(e.target.value)} placeholder="试卷名称（可自动从文件名提取）" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
+            </div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept=".pdf,.docx,.pptx,.txt,.md,.png,.jpg,.jpeg,.webp,.bmp"
+              onChange={(e) => {
+                const list = Array.from(e.target.files || []);
+                setPaperFiles(list);
+                setPaperFolderItems([]);
+                setPaperFolderPath("");
+                if (list.length === 1) inferMetaFromName(list[0].name);
+              }}
+              className="hidden"
+            />
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={Boolean(busyText)}
+                onClick={() => void handlePickPastPaperFiles()}
+                className="border border-dashed border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)]/30 px-2 py-2.5 text-xs text-[var(--rl-accent)] hover:bg-[var(--rl-accent-soft)]/50 disabled:opacity-50"
+              >
+                {paperFiles.length > 0 || (!paperFolderPath && paperFolderItems.length > 0)
+                  ? `已选 ${paperFiles.length || paperFolderItems.length} 个文件`
+                  : "选真题文件（支持多选 / 图片）"}
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(busyText)}
+                onClick={() => void handlePickPastPaperFolder()}
+                className="border border-dashed border-[var(--rl-line-strong)] bg-[var(--rl-field)] px-2 py-2.5 text-xs text-[var(--rl-ink-2)] hover:border-[var(--rl-accent)] hover:text-[var(--rl-accent)] disabled:opacity-50"
+              >
+                {paperFolderItems.length > 0
+                  ? `已扫到 ${paperFolderItems.length} 份真题`
+                  : "选择真题文件夹（批量）"}
+              </button>
+            </div>
+            {(paperFolderItems.length > 0 || paperFiles.length > 0) && (
+              <div className="mt-2 max-h-20 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5 font-mono-tech text-[10px] text-[var(--rl-muted)]">
+                {paperFolderPath && <div className="truncate text-[var(--rl-accent)]">DIR // {paperFolderPath}</div>}
+                {paperFolderItems.length > 0
+                  ? paperFolderItems.map((it) => <div key={it.file_path} className="truncate">• {it.filename}</div>)
+                  : paperFiles.map((f) => <div key={f.name} className="truncate">• {f.name}</div>)}
+              </div>
+            )}
+            <textarea
+              value={paperText}
+              onChange={(e) => {
+                setPaperText(e.target.value);
+                if (e.target.value.trim()) {
+                  setPaperFiles([]);
+                  setPaperFolderItems([]);
+                  setPaperFolderPath("");
+                }
+              }}
+              placeholder="或直接粘贴试卷文本（PDF 规整题库将自动走本地极速解析，保留原题配图）..."
+              className="mt-3 h-24 w-full resize-none border border-[var(--rl-line)] bg-[var(--rl-field)] p-2.5 text-xs"
+            />
+            <div className="mt-2.5">
+              <SquareCheck
+                checked={forceVlm}
+                onChange={setForceVlm}
+                label="扫描/拍照版 PDF 强制视觉识图（最多 12 页）"
+                title="仅在普通 PDF 抽不出文字或全是图片扫描页时勾选，会消耗视觉模型额度；图片文件会自动走识图"
+              />
+            </div>
+            {importProgress && (
+              <div className="mt-3 border border-[var(--rl-line)] bg-[var(--rl-field)] p-2.5 text-[11px]">
+                <div className="flex items-center justify-between gap-2 font-mono-tech text-[10px]">
+                  <span className="truncate text-[var(--rl-accent)]">
+                    {importProgress.stage} · {importProgress.current}/{importProgress.total} · {importProgress.fileName}
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[var(--rl-ink-2)]">
+                    {importProgress.percent}% · {importProgress.elapsedSec}s
+                  </span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden bg-[var(--rl-line)]">
+                  <div
+                    className="h-full bg-[var(--rl-accent)] transition-all duration-300"
+                    style={{ width: `${Math.max(4, Math.min(100, importProgress.percent))}%` }}
+                  />
+                </div>
+                <div className="mt-1.5 flex items-center justify-between text-[10px] text-[var(--rl-muted)]">
+                  <span>新增 {importProgress.added} 题 · 重复跳过 {importProgress.skipped} 题{importProgress.failed > 0 ? ` · 失败 ${importProgress.failed} 份` : ""}</span>
+                  {importProgress.lastError && <span className="truncate text-[var(--rl-danger)]">{importProgress.lastError}</span>}
+                </div>
+              </div>
+            )}
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" disabled={Boolean(busyText)} onClick={() => setPaperModalOpen(false)} className="border border-[var(--rl-line)] px-3 py-1.5 text-xs disabled:opacity-40">取消</button>
+              <button type="button" disabled={Boolean(busyText)} onClick={() => void handleImportPastPaper()} className="bg-[var(--rl-signal)] px-4 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)] disabled:opacity-60">
+                {busyText ? `拆题中 (${importProgress?.current || 1}/${importProgress?.total || 1})...` : "开始拆题入库"}
+              </button>
+            </div>
+          </motion.div>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
 
   const handleGenerateBatch = async (payload: {
     gen_mode: "high_freq" | "gap_fill" | "variant";
@@ -1064,53 +1460,7 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
         {busyText && <div className="font-mono-tech text-xs text-[var(--rl-accent)]">PROC // {busyText}</div>}
         {errorMsg && <div className="font-mono-tech text-xs text-[var(--rl-danger)]">FAULT // {errorMsg}</div>}
         <QuestionGenModal open={genModalOpen} courseName={courseName} sessions={sessions} busyText={busyText} onClose={() => setGenModalOpen(false)} onSubmit={(p) => handleGenerateBatch(p)} />
-        <AnimatePresence>
-        {paperModalOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.97, y: 8 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.97, y: 6 }}
-              transition={{ duration: 0.22, ease: EASE }}
-              className="w-full max-w-xl border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 rl-modal-shadow"
-            >
-              <div className="mb-3 flex items-center justify-between border-b border-[var(--rl-line)] pb-2">
-                <div className="font-mono-tech text-xs font-bold">IMPORT // 导入往年真题</div>
-                <button onClick={() => setPaperModalOpen(false)}><X className="h-4 w-4" /></button>
-              </div>
-              <div className="grid grid-cols-2 gap-3 text-xs">
-                <input value={paperYear} onChange={(e) => setPaperYear(e.target.value)} placeholder="年份，如 2024" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
-                <input value={paperName} onChange={(e) => setPaperName(e.target.value)} placeholder="试卷名称（可选）" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
-              </div>
-              <input ref={fileInputRef} type="file" accept=".pdf,.docx,.pptx,.txt,.md" onChange={(e) => setPaperFile(e.target.files?.[0] || null)} className="hidden" />
-              <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-3 w-full border border-dashed border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)]/30 py-3 text-xs text-[var(--rl-accent)]">
-                {paperFile ? `已选择：${paperFile.name}` : "选择真题文档（PDF / Word / PPTX / TXT / MD）"}
-              </button>
-              <textarea value={paperText} onChange={(e) => setPaperText(e.target.value)} placeholder="或直接粘贴试卷文本..." className="mt-3 h-32 w-full resize-none border border-[var(--rl-line)] bg-[var(--rl-field)] p-2.5 text-xs" />
-              <div className="mt-2.5">
-                <SquareCheck
-                  checked={forceVlm}
-                  onChange={setForceVlm}
-                  label="扫描/拍照版 PDF 强制视觉识图（最多 12 页）"
-                  title="仅在普通 PDF 抽不出文字或全是图片扫描页时勾选，会消耗视觉模型额度"
-                />
-              </div>
-              <div className="mt-4 flex justify-end gap-2">
-                <button type="button" onClick={() => setPaperModalOpen(false)} className="border border-[var(--rl-line)] px-3 py-1.5 text-xs">取消</button>
-                <button type="button" disabled={Boolean(busyText)} onClick={() => void handleImportPastPaper()} className="bg-[var(--rl-signal)] px-4 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)]">
-                  {busyText ? "拆题中..." : "开始拆题入库"}
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-        </AnimatePresence>
+        {renderImportPaperModal()}
       </RhinePanelFrame>
     );
   }
@@ -1470,19 +1820,46 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
             </div>
           ) : viewMode === "sheet" ? (
             (() => {
+              const totalSheetPages = Math.max(1, Math.ceil(filteredQuestions.length / SHEET_PAGE_SIZE));
+              const safeSheetPage = Math.min(sheetPage, totalSheetPages - 1);
+              const pageStart = safeSheetPage * SHEET_PAGE_SIZE;
+              const pagedQuestions = filteredQuestions.slice(pageStart, pageStart + SHEET_PAGE_SIZE);
               const answeredCount = filteredQuestions.filter((q) => (sheetAnswers[q.id] || "").trim().length > 0).length;
-              const allShown = filteredQuestions.length > 0 && filteredQuestions.every((q) => sheetRevealed[q.id]);
+              const allShown = pagedQuestions.length > 0 && pagedQuestions.every((q) => sheetRevealed[q.id]);
               return (
                 <>
                   {/* Sticky Batch Action Bar */}
                   <div className="relative z-10 mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--rl-line)] pb-2.5 text-xs">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <RhineReticle size={20} />
                       <span className="rhine-breathe h-1.5 w-1.5 bg-[var(--rl-accent)]" />
                       <span className="font-mono-tech text-[11px] font-bold text-[var(--rl-ink)]">
                         SHEET // 共 {filteredQuestions.length} 题 · 已作答{" "}
                         <span className="tabular-nums text-[var(--rl-accent)]">{answeredCount}</span>
                       </span>
+                      {totalSheetPages > 1 && (
+                        <div className="flex items-center gap-1 border border-[var(--rl-line)] bg-[var(--rl-field)] px-1 py-0.5 text-[10px]">
+                          <button
+                            type="button"
+                            disabled={safeSheetPage <= 0}
+                            onClick={() => setSheetPage(Math.max(0, safeSheetPage - 1))}
+                            className="px-1.5 py-0.5 text-[var(--rl-ink)] hover:text-[var(--rl-accent)] disabled:opacity-35"
+                          >
+                            ‹ 上页
+                          </button>
+                          <span className="font-mono-tech tabular-nums text-[var(--rl-muted)]">
+                            {safeSheetPage + 1}/{totalSheetPages}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={safeSheetPage >= totalSheetPages - 1}
+                            onClick={() => setSheetPage(Math.min(totalSheetPages - 1, safeSheetPage + 1))}
+                            className="px-1.5 py-0.5 text-[var(--rl-ink)] hover:text-[var(--rl-accent)] disabled:opacity-35"
+                          >
+                            下页 ›
+                          </button>
+                        </div>
+                      )}
                     </div>
                     <motion.div
                       aria-hidden="true"
@@ -1515,10 +1892,12 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                         title={allShown ? "收起本页所有题目的参考答案与解析" : "一键展开本页所有题目的参考答案与解析"}
                         onClick={() => {
                           if (allShown) {
-                            setSheetRevealed({});
+                            const next = { ...sheetRevealed };
+                            for (const q of pagedQuestions) delete next[q.id];
+                            setSheetRevealed(next);
                           } else {
-                            const next: Record<string, boolean> = {};
-                            for (const q of filteredQuestions) next[q.id] = true;
+                            const next: Record<string, boolean> = { ...sheetRevealed };
+                            for (const q of pagedQuestions) next[q.id] = true;
                             setSheetRevealed(next);
                           }
                         }}
@@ -1551,9 +1930,10 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                     </div>
                   </div>
 
-                  {/* Continuous Scrollable Sheet */}
+                  {/* Paginated Scrollable Sheet (30/page for smooth cursor & scrolling) */}
                   <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1.5">
-                    {filteredQuestions.map((q, idx) => {
+                    {pagedQuestions.map((q, localIdx) => {
+                      const idx = pageStart + localIdx;
                       const userAns = sheetAnswers[q.id] || "";
                       const isRevealed = Boolean(sheetRevealed[q.id]);
                       const mastery = q.progress?.mastery || "new";
@@ -1654,6 +2034,23 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                           <div className="text-[14px] leading-[1.7] text-[var(--rl-ink)]">
                             <RichNotePreview markdown={q.stem} />
                           </div>
+                          {q.source_images && q.source_images.length > 0 ? (
+                            <div className="mt-2.5 flex flex-wrap gap-2">
+                              {q.source_images.map((rel) => (
+                                <img
+                                  key={rel}
+                                  loading="lazy"
+                                  alt="题干配图"
+                                  src={qbankImgUrl(rel)}
+                                  className="max-h-[240px] max-w-full border border-[var(--rl-line)] bg-white object-contain p-1"
+                                />
+                              ))}
+                            </div>
+                          ) : q.has_figure_ref && (!q.option_images || Object.keys(q.option_images).length === 0) ? (
+                            <div className="mt-2 border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-2.5 py-1 font-mono-tech text-[10px] text-[var(--rl-warn)]">
+                              FIG // 原 PDF 缺失此题配图
+                            </div>
+                          ) : null}
 
                           {q.type === "true_false" ? (
                             <div className="mt-3 grid grid-cols-2 gap-2">
@@ -1692,10 +2089,13 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                             <div className="mt-3 grid grid-cols-1 gap-1.5 md:grid-cols-2">
                               {q.options.map((opt, oi) => {
                                 const letter = opt.trim().charAt(0).toUpperCase();
-                                const expectedSet = q.type === "multi_choice" ? extractOptionLetters(q.answer) : (q.answer || "").trim().charAt(0).toUpperCase();
-                                const pickedSet = q.type === "multi_choice" ? extractOptionLetters(userAns) : userAns;
+                                const isMulti = q.type === "multi_choice";
+                                const expectedSet = isMulti ? extractOptionLetters(q.answer) : (q.answer || "").trim().charAt(0).toUpperCase();
+                                const pickedSet = isMulti ? extractOptionLetters(userAns) : userAns;
                                 const picked = pickedSet.includes(letter);
                                 const isAns = isRevealed && expectedSet.includes(letter);
+                                const isMissed = isRevealed && isMulti && !picked && expectedSet.includes(letter);
+                                const isCorrectPick = isRevealed && picked && expectedSet.includes(letter);
                                 const isWrongPick = isRevealed && picked && !expectedSet.includes(letter);
                                 return (
                                   <button
@@ -1704,23 +2104,52 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                                     onClick={() =>
                                       setSheetAnswers((prev) => ({
                                         ...prev,
-                                        [q.id]: q.type === "multi_choice" ? toggleMultiLetter(prev[q.id] || "", letter) : letter,
+                                        [q.id]: isMulti ? toggleMultiLetter(prev[q.id] || "", letter) : letter,
                                       }))
                                     }
                                     className={`flex items-start gap-2 border px-3 py-2 text-left text-[12.5px] transition-colors ${
-                                      isAns
-                                        ? "border-[var(--rl-ok)] bg-[var(--rl-ok-soft)]"
-                                        : isWrongPick
-                                          ? "border-[var(--rl-danger)] bg-[var(--rl-danger-soft)]"
-                                          : picked
-                                            ? "border-[var(--rl-accent)] bg-[var(--rl-accent-soft)]"
-                                            : "border-[var(--rl-line)] bg-[var(--rl-surface)] hover:border-[var(--rl-accent)]/60"
+                                      isMissed
+                                        ? "border-[var(--rl-warn)] bg-[var(--rl-warn-soft)]"
+                                        : isAns
+                                          ? "border-[var(--rl-ok)] bg-[var(--rl-ok-soft)]"
+                                          : isWrongPick
+                                            ? "border-[var(--rl-danger)] bg-[var(--rl-danger-soft)]"
+                                            : picked
+                                              ? "border-[var(--rl-accent)] bg-[var(--rl-accent-soft)]"
+                                              : "border-[var(--rl-line)] bg-[var(--rl-surface)] hover:border-[var(--rl-accent)]/60"
                                     }`}
                                   >
                                     <span className="mt-0.5 shrink-0 font-mono-tech text-[10px] text-[var(--rl-muted)]">
                                       [{letter || oi + 1}]
                                     </span>
-                                    <div className="min-w-0 flex-1"><RichNotePreview markdown={opt} /></div>
+                                    <div className="min-w-0 flex-1 space-y-1.5">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0 flex-1"><RichNotePreview markdown={opt} /></div>
+                                        {isMissed && (
+                                          <span className="shrink-0 border border-[var(--rl-warn-line)] bg-[var(--rl-surface)] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-warn)]">
+                                            漏选
+                                          </span>
+                                        )}
+                                        {isCorrectPick && (
+                                          <span className="shrink-0 border border-[var(--rl-ok-line)] bg-[var(--rl-surface)] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-ok)]">
+                                            已选对
+                                          </span>
+                                        )}
+                                        {isWrongPick && (
+                                          <span className="shrink-0 border border-[var(--rl-danger-line)] bg-[var(--rl-surface)] px-1.5 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-danger)]">
+                                            误选
+                                          </span>
+                                        )}
+                                      </div>
+                                      {q.option_images?.[letter] && (
+                                        <img
+                                          loading="lazy"
+                                          alt={`选项 ${letter} 配图`}
+                                          src={qbankImgUrl(q.option_images[letter])}
+                                          className="max-h-[160px] max-w-full border border-[var(--rl-line)] bg-white object-contain p-0.5"
+                                        />
+                                      )}
+                                    </div>
                                   </button>
                                 );
                               })}
@@ -1839,6 +2268,19 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                                     </div>
                                   </div>
                                 )}
+                                {q.explanation_images && q.explanation_images.length > 0 && (
+                                  <div className="flex flex-wrap gap-2 border-t border-[var(--rl-line)] pt-2">
+                                    {q.explanation_images.map((rel) => (
+                                      <img
+                                        key={rel}
+                                        loading="lazy"
+                                        alt="解析配图"
+                                        src={qbankImgUrl(rel)}
+                                        className="max-h-[240px] max-w-full border border-[var(--rl-line)] bg-white object-contain p-1"
+                                      />
+                                    ))}
+                                  </div>
+                                )}
                               </div>
                             </motion.div>
                           )}
@@ -1846,6 +2288,29 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                         </motion.div>
                       );
                     })}
+                    {totalSheetPages > 1 && (
+                      <div className="flex items-center justify-center gap-3 py-3 text-xs">
+                        <button
+                          type="button"
+                          disabled={safeSheetPage <= 0}
+                          onClick={() => setSheetPage(Math.max(0, safeSheetPage - 1))}
+                          className="border border-[var(--rl-line-strong)] bg-[var(--rl-field)] px-3 py-1.5 disabled:opacity-40"
+                        >
+                          上一页
+                        </button>
+                        <span className="font-mono-tech text-[11px] text-[var(--rl-muted)]">
+                          PAGE {safeSheetPage + 1} / {totalSheetPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={safeSheetPage >= totalSheetPages - 1}
+                          onClick={() => setSheetPage(Math.min(totalSheetPages - 1, safeSheetPage + 1))}
+                          className="border border-[var(--rl-line-strong)] bg-[var(--rl-field)] px-3 py-1.5 disabled:opacity-40"
+                        >
+                          下一页
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </>
               );
@@ -1933,14 +2398,49 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                   transition={{ duration: 0.18, ease: EASE }}
                   className="min-h-0 flex-1 overflow-y-auto pr-1"
                 >
-                {activeQuestion.has_figure_ref && (
+                {activeQuestion.has_figure_ref &&
+                  (!activeQuestion.source_images || activeQuestion.source_images.length === 0) &&
+                  (!activeQuestion.option_images || Object.keys(activeQuestion.option_images).length === 0) && (
                   <div className="mb-3 border border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] px-3 py-1.5 font-mono-tech text-[11px] text-[var(--rl-warn)]">
-                    FIG // 本题干提及图/表，请对照原卷查看
+                    FIG // 原 PDF 缺失此题配图（破图占位）
                   </div>
                 )}
-                <div className="text-[15px] leading-[1.75] text-[var(--rl-ink)]">
-                  <RichNotePreview markdown={activeQuestion.stem} />
-                </div>
+                <div
+                  className={
+                    activeQuestion.source_images && activeQuestion.source_images.length > 0 && showSourceImgs
+                      ? "grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,42%)_1fr] lg:items-start"
+                      : ""
+                  }
+                >
+                  {activeQuestion.source_images && activeQuestion.source_images.length > 0 && (
+                    <div className={showSourceImgs ? "border border-[var(--rl-line)] bg-[var(--rl-surface)]/80 p-2" : "mb-3 border border-[var(--rl-accent)]/40 bg-[var(--rl-accent-soft)]/25 p-2"}>
+                      <button
+                        type="button"
+                        onClick={() => setShowSourceImgs((v) => !v)}
+                        className="flex w-full items-center justify-between font-mono-tech text-[10px] font-semibold text-[var(--rl-accent)]"
+                      >
+                        <span>FIG // 题干配图（{activeQuestion.source_images.length} 张）</span>
+                        <span className="font-normal">{showSourceImgs ? "收起" : "展开"}</span>
+                      </button>
+                      {showSourceImgs && (
+                        <div className="mt-2 space-y-2">
+                          {activeQuestion.source_images.map((rel) => (
+                            <img
+                              key={rel}
+                              loading="lazy"
+                              alt="题干配图"
+                              src={qbankImgUrl(rel)}
+                              className="max-h-[420px] w-full border border-[var(--rl-line)] bg-white object-contain p-1"
+                            />
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[15px] leading-[1.75] text-[var(--rl-ink)]">
+                      <RichNotePreview markdown={activeQuestion.stem} />
+                    </div>
 
                 {activeQuestion.type === "true_false" ? (
                   <div className="mt-4 grid grid-cols-2 gap-3">
@@ -1989,6 +2489,8 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                       const picked = isMulti ? extractOptionLetters(selectedOption).includes(letter) : selectedOption === letter;
                       const expectedSet = isMulti ? extractOptionLetters(activeQuestion.answer) : (activeQuestion.answer || "").trim().charAt(0).toUpperCase();
                       const isAns = revealed && expectedSet.includes(letter);
+                      const isMissed = revealed && isMulti && !picked && expectedSet.includes(letter);
+                      const isCorrectPick = revealed && picked && expectedSet.includes(letter);
                       const isWrongPick = revealed && picked && !expectedSet.includes(letter);
                       return (
                         <motion.button
@@ -1997,17 +2499,46 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                           whileTap={{ scale: 0.988 }}
                           onClick={() => handlePickOption(opt)}
                           className={`flex w-full items-start gap-2.5 border px-3.5 py-2.5 text-left text-[13.5px] transition-colors ${
-                            isAns
-                              ? "border-[var(--rl-ok)] bg-[var(--rl-ok-soft)]"
-                              : isWrongPick
-                                ? "border-[var(--rl-danger)] bg-[var(--rl-danger-soft)]"
-                                : picked
-                                  ? "border-[var(--rl-accent)] bg-[var(--rl-accent-soft)]"
-                                  : "border-[var(--rl-line)] bg-[var(--rl-field)] hover:border-[var(--rl-accent)]"
+                            isMissed
+                              ? "border-[var(--rl-warn)] bg-[var(--rl-warn-soft)]"
+                              : isAns
+                                ? "border-[var(--rl-ok)] bg-[var(--rl-ok-soft)]"
+                                : isWrongPick
+                                  ? "border-[var(--rl-danger)] bg-[var(--rl-danger-soft)]"
+                                  : picked
+                                    ? "border-[var(--rl-accent)] bg-[var(--rl-accent-soft)]"
+                                    : "border-[var(--rl-line)] bg-[var(--rl-field)] hover:border-[var(--rl-accent)]"
                           }`}
                         >
                           <span className="mt-0.5 shrink-0 font-mono-tech text-[11px] text-[var(--rl-muted)]">[{idx + 1}]</span>
-                          <div className="min-w-0 flex-1"><RichNotePreview markdown={opt} /></div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1"><RichNotePreview markdown={opt} /></div>
+                              {isMissed && (
+                                <span className="shrink-0 border border-[var(--rl-warn-line)] bg-[var(--rl-surface)] px-2 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-warn)]">
+                                  漏选
+                                </span>
+                              )}
+                              {isCorrectPick && (
+                                <span className="shrink-0 border border-[var(--rl-ok-line)] bg-[var(--rl-surface)] px-2 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-ok)]">
+                                  已选对
+                                </span>
+                              )}
+                              {isWrongPick && (
+                                <span className="shrink-0 border border-[var(--rl-danger-line)] bg-[var(--rl-surface)] px-2 py-0.5 font-mono-tech text-[10px] font-semibold text-[var(--rl-danger)]">
+                                  误选
+                                </span>
+                              )}
+                            </div>
+                            {activeQuestion.option_images?.[letter] && (
+                              <img
+                                loading="lazy"
+                                alt={`选项 ${letter} 配图`}
+                                src={qbankImgUrl(activeQuestion.option_images[letter])}
+                                className="max-h-[180px] max-w-full border border-[var(--rl-line)] bg-white object-contain p-1"
+                              />
+                            )}
+                          </div>
                         </motion.button>
                       );
                     })}
@@ -2082,6 +2613,8 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                     </div>
                   </div>
                 )}
+                  </div>
+                </div>
 
                 {verifyResult && (
                   <div className={`mt-3 border p-2.5 text-xs ${verifyResult.is_correct ? "border-[var(--rl-ok-line)] bg-[var(--rl-ok-soft)] text-[var(--rl-ok)]" : "border-[var(--rl-warn-line)] bg-[var(--rl-warn-soft)] text-[var(--rl-warn)]"}`}>
@@ -2182,6 +2715,19 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
                           </div>
                         </div>
                       )}
+                      {activeQuestion.explanation_images && activeQuestion.explanation_images.length > 0 && (
+                        <div className="flex flex-wrap gap-2 border-t border-[var(--rl-line)] pt-2.5">
+                          {activeQuestion.explanation_images.map((rel) => (
+                            <img
+                              key={rel}
+                              loading="lazy"
+                              alt="解析配图"
+                              src={qbankImgUrl(rel)}
+                              className="max-h-[300px] max-w-full border border-[var(--rl-line)] bg-white object-contain p-1"
+                            />
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </motion.div>
                 )}
@@ -2240,53 +2786,7 @@ export const QuestionBankPanel: React.FC<QuestionBankPanelProps> = ({
       <QuestionGenModal open={genModalOpen} courseName={courseName} sessions={sessions} busyText={busyText} onClose={() => setGenModalOpen(false)} onSubmit={(p) => handleGenerateBatch(p)} />
       <QuestionEditModal open={editModalOpen} initial={editingItem} busy={Boolean(busyText)} onClose={() => { setEditModalOpen(false); setEditingItem(null); }} onSave={handleSaveQuestion} />
 
-      <AnimatePresence>
-      {paperModalOpen && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.18 }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--rl-overlay)] p-4 backdrop-blur-sm"
-        >
-          <motion.div
-            initial={{ opacity: 0, scale: 0.97, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.97, y: 6 }}
-            transition={{ duration: 0.22, ease: EASE }}
-            className="w-full max-w-xl border border-[var(--rl-line-strong)] bg-[var(--rl-surface)] p-5 rl-modal-shadow"
-          >
-            <div className="mb-3 flex items-center justify-between border-b border-[var(--rl-line)] pb-2">
-              <div className="font-mono-tech text-xs font-bold">IMPORT // 导入往年真题 · {courseName}</div>
-              <button onClick={() => setPaperModalOpen(false)}><X className="h-4 w-4" /></button>
-            </div>
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <input value={paperYear} onChange={(e) => setPaperYear(e.target.value)} placeholder="年份，如 2024" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
-              <input value={paperName} onChange={(e) => setPaperName(e.target.value)} placeholder="试卷名称（可选）" className="border border-[var(--rl-line)] bg-[var(--rl-field)] px-2.5 py-1.5" />
-            </div>
-            <input ref={fileInputRef} type="file" accept=".pdf,.docx,.pptx,.txt,.md" onChange={(e) => setPaperFile(e.target.files?.[0] || null)} className="hidden" />
-            <button type="button" onClick={() => fileInputRef.current?.click()} className="mt-3 w-full border border-dashed border-[var(--rl-accent)]/60 bg-[var(--rl-accent-soft)]/30 py-3 text-xs text-[var(--rl-accent)]">
-              {paperFile ? `已选择：${paperFile.name}` : "选择真题文档（PDF / Word / PPTX / TXT / MD）"}
-            </button>
-            <textarea value={paperText} onChange={(e) => setPaperText(e.target.value)} placeholder="或直接粘贴试卷文本..." className="mt-3 h-32 w-full resize-none border border-[var(--rl-line)] bg-[var(--rl-field)] p-2.5 text-xs" />
-            <div className="mt-2.5">
-              <SquareCheck
-                checked={forceVlm}
-                onChange={setForceVlm}
-                label="扫描/拍照版 PDF 强制视觉识图（最多 12 页）"
-                title="仅在普通 PDF 抽不出文字或全是图片扫描页时勾选，会消耗视觉模型额度"
-              />
-            </div>
-            <div className="mt-4 flex justify-end gap-2">
-              <button type="button" onClick={() => setPaperModalOpen(false)} className="border border-[var(--rl-line)] px-3 py-1.5 text-xs">取消</button>
-              <button type="button" disabled={Boolean(busyText)} onClick={() => void handleImportPastPaper()} className="bg-[var(--rl-signal)] px-4 py-1.5 text-xs font-semibold text-[var(--rl-signal-ink)]">
-                {busyText ? "拆题中..." : "开始拆题入库"}
-              </button>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-      </AnimatePresence>
+      {renderImportPaperModal()}
 
       <AnimatePresence>
       {cheatsheetOpen && (

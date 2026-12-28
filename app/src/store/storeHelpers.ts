@@ -71,6 +71,7 @@ export interface AppUpdateState {
   percent: number;
   message: string;
   releaseNotes: string;
+  currentReleaseNotes?: string;
   downloadUrl: string;
 }
 

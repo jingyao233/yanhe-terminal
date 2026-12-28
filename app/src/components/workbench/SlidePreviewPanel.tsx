@@ -22,6 +22,7 @@ interface SlidePreviewPanelProps {
     slideIndex: number | null,
     ratio: number
   ) => void;
+  onClaimScrollOwner?: (source: "slides" | "editor" | "transcript") => void;
   onSelectSlide: (slideIndex: number) => void;
   onReorderSlides: (orderedIds: string[]) => Promise<void>;
   onDeleteSlide: (slideId: string) => Promise<void>;
@@ -51,6 +52,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
   scrollSyncTarget = null,
   totalDurationSec = 0,
   onPanelScrollSync,
+  onClaimScrollOwner,
   onSelectSlide,
   onReorderSlides,
   onDeleteSlide,
@@ -183,21 +185,23 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
     }
   }, [sessionDetail.session_dir]);
 
-  const scrollSlideIntoPanel = (slideZeroIdx: number) => {
+  const scrollSlideIntoPanel = (slideZeroIdx: number, smooth = true) => {
     const container = scrollContainerRef.current;
     const targetEl = cardRefs.current[slideZeroIdx];
-    if (!container || !targetEl) return;
+    if (!container || !targetEl) return false;
     const cRect = container.getBoundingClientRect();
     const eRect = targetEl.getBoundingClientRect();
     const topPad = Math.min(48, Math.max(16, container.clientHeight * 0.06));
-    const targetTop = container.scrollTop + (eRect.top - cRect.top) - topPad;
-    container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    const targetTop = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - topPad);
+    if (!smooth && Math.abs(targetTop - container.scrollTop) < 28) return false;
+    container.scrollTo({ top: targetTop, behavior: "smooth" });
+    return true;
   };
 
   useEffect(() => {
     if (syncPulse <= 0 || !linkedSlideIndex) return;
-    ignoreScrollUntilRef.current = Date.now() + 1400;
-    scrollSlideIntoPanel(linkedSlideIndex - 1);
+    ignoreScrollUntilRef.current = Date.now() + 900;
+    scrollSlideIntoPanel(linkedSlideIndex - 1, true);
   }, [syncPulse, linkedSlideIndex]);
 
   useEffect(() => {
@@ -207,8 +211,25 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
 
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
     let targetIdx = -1;
-    if (scrollSyncTarget.slideIndex && scrollSyncTarget.slideIndex >= 1 && scrollSyncTarget.slideIndex <= slides.length) {
-      targetIdx = scrollSyncTarget.slideIndex - 1;
+    const candidateIdx =
+      scrollSyncTarget.slideIndex &&
+      scrollSyncTarget.slideIndex >= 1 &&
+      scrollSyncTarget.slideIndex <= slides.length
+        ? scrollSyncTarget.slideIndex - 1
+        : -1;
+    // 若同时带有真实时间戳，先校验 #P页码 的出现时间段是否真的接近 timeSec（<=90s）；
+    // 旧笔记重抽过 PPT 后编号可能过期，此时丢弃错位编号，改用真实时间匹配。
+    let candidateMatchesTime = candidateIdx >= 0;
+    if (candidateIdx >= 0 && scrollSyncTarget.timeSec > 0) {
+      const candSegs = slides[candidateIdx].segments ?? [];
+      candidateMatchesTime = candSegs.some(
+        (seg) =>
+          scrollSyncTarget.timeSec >= seg.start_sec - 90 &&
+          scrollSyncTarget.timeSec <= seg.end_sec + 90
+      );
+    }
+    if (candidateMatchesTime) {
+      targetIdx = candidateIdx;
     } else if (scrollSyncTarget.timeSec > 0) {
       let bestDiff = Infinity;
       for (let i = 0; i < slides.length; i++) {
@@ -230,9 +251,15 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
     if (targetIdx < 0) {
       targetIdx = Math.min(slides.length - 1, Math.max(0, Math.round(scrollSyncTarget.ratio * (slides.length - 1))));
     }
-    ignoreScrollUntilRef.current = Date.now() + 1400;
-    scrollSlideIntoPanel(targetIdx);
-  }, [syncScroll, scrollSyncTarget, sessionDetail.slides]);
+    if (scrollSlideIntoPanel(targetIdx, false)) {
+      ignoreScrollUntilRef.current = Date.now() + 1200;
+    }
+  }, [syncScroll, scrollSyncTarget, sessionDetail.slides.length]);
+
+  const claimSlidesScroll = () => {
+    ignoreScrollUntilRef.current = 0;
+    onClaimScrollOwner?.("slides");
+  };
 
   const handleSlidesScroll = () => {
     if (!syncScroll || !onPanelScrollSync) return;
@@ -243,7 +270,8 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
       const slides = sessionDetail.slides;
       if (!container || slides.length === 0) return;
       const rect = container.getBoundingClientRect();
-      const midY = rect.top + Math.min(160, Math.max(64, rect.height * 0.22));
+      // Compare against viewport center (~45%) so tall PPT cards match the slide actually occupying the screen.
+      const centerY = rect.top + rect.height * 0.45;
 
       let bestIdx = 0;
       let bestDist = Infinity;
@@ -251,7 +279,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
         const el = cardRefs.current[i];
         if (!el) continue;
         const cRect = el.getBoundingClientRect();
-        const dist = Math.abs(cRect.top + cRect.height / 2 - midY);
+        const dist = Math.abs(cRect.top + cRect.height / 2 - centerY);
         if (dist < bestDist) {
           bestDist = dist;
           bestIdx = i;
@@ -262,7 +290,7 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
       const timeSec =
         sl?.segments?.[0]?.start_sec ?? (totalDurationSec > 0 ? ratio * totalDurationSec : 0);
       onPanelScrollSync("slides", timeSec, bestIdx + 1, ratio);
-    }, 110);
+    }, 60);
   };
 
   const handleReorderSlide = async (targetSlideId: string) => {
@@ -409,6 +437,9 @@ export const SlidePreviewPanel: React.FC<SlidePreviewPanelProps> = ({
       )}
       <div
         ref={scrollContainerRef}
+        onWheel={claimSlidesScroll}
+        onPointerDown={claimSlidesScroll}
+        onTouchStart={claimSlidesScroll}
         onScroll={handleSlidesScroll}
         className={`grid min-h-0 flex-1 gap-3.5 overflow-y-auto pr-1 ${
           singleColSlides ? "grid-cols-1" : "grid-cols-2"

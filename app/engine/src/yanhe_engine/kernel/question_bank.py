@@ -143,6 +143,25 @@ def rebuild_exam_blueprint(course_dir: Path, questions: list[dict[str, Any]] | N
     return blueprint
 
 
+def _question_dedup_key(q: dict[str, Any] | QuestionItem) -> str:
+    """Unique dedup key preserving distinct numbered/image questions that share similar/identical stems."""
+    if isinstance(q, QuestionItem):
+        paper = (q.paper_name or "").strip()
+        order = int(q.order_in_paper or 0)
+        imgs = sorted(str(x).strip() for x in (q.source_images or []) if str(x).strip())
+        fp = str(q.fingerprint or compute_stem_fingerprint(q.stem))
+    else:
+        paper = str(q.get("paper_name") or "").strip()
+        order = int(q.get("order_in_paper") or 0)
+        imgs = sorted(str(x).strip() for x in (q.get("source_images") or []) if str(x).strip())
+        fp = str(q.get("fingerprint") or compute_stem_fingerprint(str(q.get("stem") or "")))
+    if paper and order > 0:
+        return f"paper::{paper}::{order}"
+    if imgs:
+        return f"img::{fp}::{'|'.join(imgs)}"
+    return f"stem::{fp}"
+
+
 def merge_questions(
     course_dir: Path,
     new_items: list[dict[str, Any]],
@@ -150,10 +169,15 @@ def merge_questions(
     default_source: QuestionSource = "manual",
     near_dup_threshold: float = 0.80,
 ) -> tuple[list[dict[str, Any]], int, int]:
-    """Validate and append new questions while deduplicating by fingerprint & 2-gram similarity."""
+    """Validate and append new questions while deduplicating without killing distinct image/numbered questions."""
     existing = load_questions(course_dir)
-    seen_fps = {str(q.get("fingerprint") or compute_stem_fingerprint(str(q.get("stem") or ""))) for q in existing}
-    seen_stems = [str(q.get("stem") or "") for q in existing]
+    seen_keys = {_question_dedup_key(q) for q in existing}
+    # 仅对无原图且无同试卷题号的普通纯文字题做 2-gram 近似去重，防止几十道「请选择正确的左视图」或同类数值题被误杀
+    seen_plain_stems = [
+        str(q.get("stem") or "")
+        for q in existing
+        if not (q.get("source_images")) and not (str(q.get("paper_name") or "").strip() and int(q.get("order_in_paper") or 0) > 0)
+    ]
     added = 0
     skipped = 0
     for raw in new_items:
@@ -164,13 +188,21 @@ def merge_questions(
         if item is None:
             skipped += 1
             continue
-        if item.fingerprint in seen_fps or (
-            near_dup_threshold > 0 and is_near_duplicate_stem(item.stem, seen_stems, threshold=near_dup_threshold)
+        dkey = _question_dedup_key(item)
+        has_distinct_identity = bool(item.source_images) or (bool(item.paper_name.strip()) and item.order_in_paper > 0)
+        if dkey in seen_keys:
+            skipped += 1
+            continue
+        if (
+            not has_distinct_identity
+            and near_dup_threshold > 0
+            and is_near_duplicate_stem(item.stem, seen_plain_stems, threshold=near_dup_threshold)
         ):
             skipped += 1
             continue
-        seen_fps.add(item.fingerprint)
-        seen_stems.append(item.stem)
+        seen_keys.add(dkey)
+        if not has_distinct_identity:
+            seen_plain_stems.append(item.stem)
         existing.append(item.model_dump())
         added += 1
     save_questions(course_dir, existing)

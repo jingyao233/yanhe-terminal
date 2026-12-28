@@ -49,6 +49,9 @@ export function createAppUpdateActions(params: {
           updateKind: res.update_kind ?? "none",
           status: res.ok ? (res.has_update ? "available" : "idle") : "error",
           releaseNotes: res.release_notes || "",
+          currentReleaseNotes: res.has_update
+            ? res.current_release_notes || prev.currentReleaseNotes || ""
+            : res.current_release_notes || res.release_notes || prev.currentReleaseNotes || "",
           downloadUrl: "",
           message: res.message || "检查完成",
         }));
@@ -72,6 +75,9 @@ export function createAppUpdateActions(params: {
         hasUpdate: Boolean(data.has_update),
         status: data.ok ? (data.has_update ? "available" : "idle") : "error",
         releaseNotes: data.release_notes || "",
+        currentReleaseNotes: data.has_update
+          ? data.current_release_notes || prev.currentReleaseNotes || ""
+          : data.current_release_notes || data.release_notes || prev.currentReleaseNotes || "",
         downloadUrl: data.download_url || "",
         message: data.message || "检查完成",
       }));

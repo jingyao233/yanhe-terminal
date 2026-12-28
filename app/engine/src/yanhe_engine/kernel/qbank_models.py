@@ -49,6 +49,9 @@ class QuestionItem(BaseModel):
     session_folder: str = ""
     slide_num: int | None = None
     has_figure_ref: bool = False
+    source_images: list[str] = Field(default_factory=list)
+    option_images: dict[str, str] = Field(default_factory=dict)
+    explanation_images: list[str] = Field(default_factory=list)
     parent_qid: str = ""
     parent_ref: str = ""
     stem: str
@@ -150,6 +153,16 @@ def _build_question_dict(raw: dict[str, Any], *, default_source: QuestionSource 
         order_no = max(0, int(raw.get("order_in_paper") or 0))
     except (TypeError, ValueError):
         order_no = 0
+    raw_opt_imgs = raw.get("option_images") or {}
+    option_images: dict[str, str] = {}
+    if isinstance(raw_opt_imgs, dict):
+        for k, v in raw_opt_imgs.items():
+            ks = str(k).strip().upper()
+            vs = str(v).strip()
+            if ks in {"A", "B", "C", "D", "E", "F"} and vs:
+                option_images[ks] = vs
+    exp_images = [str(x).strip() for x in (raw.get("explanation_images") or []) if str(x).strip()][:6]
+    src_images = [str(x).strip() for x in (raw.get("source_images") or []) if str(x).strip()][:6]
     return QuestionItem(
         id=str(raw.get("id") or f"q_{uuid.uuid4().hex[:8]}"),
         source=src,  # type: ignore[arg-type]
@@ -162,7 +175,10 @@ def _build_question_dict(raw: dict[str, Any], *, default_source: QuestionSource 
         knowledge_tags=tags,
         session_folder=str(raw.get("session_folder") or "").strip(),
         slide_num=slide_num,
-        has_figure_ref=bool(raw.get("has_figure_ref")) or _detect_figure_ref(stem),
+        has_figure_ref=bool(raw.get("has_figure_ref")) or bool(src_images) or bool(option_images) or _detect_figure_ref(stem),
+        source_images=src_images,
+        option_images=option_images,
+        explanation_images=exp_images,
         parent_qid=str(raw.get("parent_qid") or "").strip(),
         parent_ref=str(raw.get("parent_ref") or "").strip(),
         stem=stem,
@@ -223,7 +239,7 @@ def compute_sm2_exam_schedule(
         requeue_now = False
     else:
         streak += 1
-        mastery = "mastered" if streak >= 2 else "fuzzy"
+        mastery = "mastered"
         base_days = 2 if streak == 1 else min(7, 2 * streak)
         if days_until_exam is not None:
             cap = max(1, days_until_exam // 2) if days_until_exam >= 2 else 1

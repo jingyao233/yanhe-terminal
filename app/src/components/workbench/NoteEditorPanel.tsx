@@ -25,6 +25,7 @@ interface NoteEditorPanelProps {
     slideIndex: number | null,
     ratio: number
   ) => void;
+  onClaimScrollOwner?: (source: "slides" | "editor" | "transcript") => void;
   seekTo: (sec: number) => void;
   seekToSlide: (slideNum: number) => void;
   onSaveNotes: () => void;
@@ -46,6 +47,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
   scrollSyncTarget = null,
   totalDurationSec = 0,
   onPanelScrollSync,
+  onClaimScrollOwner,
   seekTo,
   seekToSlide,
   onSaveNotes,
@@ -231,27 +233,34 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
 
   const computeAnchorScrollTop = (container: HTMLElement, btn: HTMLButtonElement): number => {
     const cRect = container.getBoundingClientRect();
-    const topPad = Math.min(56, Math.max(28, container.clientHeight * 0.08));
     const bRect = btn.getBoundingClientRect();
     let targetEl: HTMLElement = btn;
+    let anchorPosRatio = 0.72; // 笔记锚点大多写在段尾，落到视口偏下处，让上面整段正文/表格完整可见
 
     const blockEl = btn.closest<HTMLElement>("h1, h2, h3, h4, p, li, blockquote");
     if (blockEl && container.contains(blockEl)) {
       if (/^H[1-4]$/.test(blockEl.tagName)) {
         targetEl = blockEl;
+        anchorPosRatio = 0.14;
       } else {
+        // 如果上方紧邻着小节标题（<= 220px），直接把标题放到视口上方更直观
         const prev = blockEl.previousElementSibling as HTMLElement | null;
         if (prev && /^H[1-4]$/.test(prev.tagName)) {
           const prevRect = prev.getBoundingClientRect();
-          if (bRect.top - prevRect.top <= 180) {
+          if (bRect.top - prevRect.top <= 220) {
             targetEl = prev;
+            anchorPosRatio = 0.14;
           }
         }
       }
     }
 
     const tRect = targetEl.getBoundingClientRect();
-    return Math.max(0, container.scrollTop + (tRect.top - cRect.top) - topPad);
+    const pad = Math.min(
+      Math.max(48, container.clientHeight * anchorPosRatio),
+      Math.max(48, container.clientHeight - 48)
+    );
+    return Math.max(0, container.scrollTop + (tRect.top - cRect.top) - pad);
   };
 
   useEffect(() => {
@@ -296,27 +305,65 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
     if (!container) return;
 
     if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-    ignoreScrollUntilRef.current = Date.now() + 1400;
     const buttons = Array.from(
       container.querySelectorAll<HTMLButtonElement>("button[data-seek-sec], button[data-seek-slide]")
     );
     let bestBtn: HTMLButtonElement | null = null;
     let bestScore = Infinity;
+    let targetTop: number | null = null;
 
-    // 回看段落优先按真实时间戳定位，避免同页编号压倒时间戳把笔记拉回首次出现位置
-    if (scrollSyncTarget.timeSec > 0) {
+    // 0) 用户主动翻动左侧 PPT 时，优先精确对准对应的 #P页码 锚点，避免时间差几秒滑到下一页文字
+    if (scrollSyncTarget.source === "slides" && scrollSyncTarget.slideIndex) {
+      let bestSlideDiff = Infinity;
+      for (const btn of buttons) {
+        const slAttr = btn.getAttribute("data-seek-slide");
+        if (slAttr === null) continue;
+        const slIdx = Number(slAttr);
+        if (Number.isFinite(slIdx) && slIdx === scrollSyncTarget.slideIndex) {
+          bestBtn = btn;
+          bestSlideDiff = 0;
+          break;
+        }
+        if (Number.isFinite(slIdx)) {
+          const diff = Math.abs(slIdx - scrollSyncTarget.slideIndex);
+          if (diff < bestSlideDiff && diff <= 1) {
+            bestSlideDiff = diff;
+            bestBtn = btn;
+          }
+        }
+      }
+    }
+
+    // 1) 回看段落或逐字稿驱动时，优先按真实时间戳定位，避免同页编号把笔记拉回首次出现位置
+    if (!bestBtn && scrollSyncTarget.timeSec > 0) {
+      let prevAnchor: { sec: number; btn: HTMLButtonElement } | null = null;
+      let nextAnchor: { sec: number; btn: HTMLButtonElement } | null = null;
       for (const btn of buttons) {
         const secAttr = btn.getAttribute("data-seek-sec");
         if (secAttr === null) continue;
         const sec = Number(secAttr);
+        if (!Number.isFinite(sec)) continue;
         const diff = Math.abs(sec - scrollSyncTarget.timeSec);
-        if (Number.isFinite(sec) && diff < bestScore && diff <= 150) {
+        if (diff < bestScore && diff <= 150) {
           bestScore = diff;
           bestBtn = btn;
         }
+        if (sec <= scrollSyncTarget.timeSec) {
+          if (!prevAnchor || sec >= prevAnchor.sec) prevAnchor = { sec, btn };
+        } else if (!nextAnchor || sec < nextAnchor.sec) {
+          nextAnchor = { sec, btn };
+        }
+      }
+      // 2) 若落在 >150s 的锚点空档内，用前后最近两个时间戳做线性插值，绝不跳回全文粗比例
+      if (!bestBtn && prevAnchor && nextAnchor && nextAnchor.sec > prevAnchor.sec) {
+        const frac =
+          (scrollSyncTarget.timeSec - prevAnchor.sec) / (nextAnchor.sec - prevAnchor.sec);
+        const topA = computeAnchorScrollTop(container, prevAnchor.btn);
+        const topB = computeAnchorScrollTop(container, nextAnchor.btn);
+        targetTop = Math.max(0, topA + (topB - topA) * Math.min(1, Math.max(0, frac)));
       }
     }
-    if (!bestBtn && scrollSyncTarget.slideIndex) {
+    if (!bestBtn && targetTop === null && scrollSyncTarget.slideIndex) {
       for (const btn of buttons) {
         const slAttr = btn.getAttribute("data-seek-slide");
         if (slAttr === null) continue;
@@ -329,14 +376,21 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       }
     }
 
-    if (bestBtn) {
-      const targetTop = computeAnchorScrollTop(container, bestBtn);
-      container.scrollTo({ top: targetTop, behavior: "smooth" });
-    } else {
-      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
-      container.scrollTo({ top: maxTop * scrollSyncTarget.ratio, behavior: "smooth" });
-    }
+    const finalTop = bestBtn
+      ? computeAnchorScrollTop(container, bestBtn)
+      : targetTop !== null
+        ? targetTop
+        : Math.max(0, container.scrollHeight - container.clientHeight) * scrollSyncTarget.ratio;
+
+    if (Math.abs(finalTop - container.scrollTop) < 28) return;
+    ignoreScrollUntilRef.current = Date.now() + 1200;
+    container.scrollTo({ top: finalTop, behavior: "smooth" });
   }, [syncScroll, scrollSyncTarget]);
+
+  const claimEditorScroll = () => {
+    ignoreScrollUntilRef.current = 0;
+    onClaimScrollOwner?.("editor");
+  };
 
   const handlePreviewScroll = () => {
     if (Date.now() < ignoreScrollUntilRef.current) return;
@@ -365,41 +419,53 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       const buttons = Array.from(
         container.querySelectorAll<HTMLButtonElement>("button[data-seek-sec], button[data-seek-slide]")
       );
-      // Pick the last anchor that has crossed the upper reading line so the active section stays in view.
-      let chosenBtn: HTMLButtonElement | null = null;
-      for (const btn of buttons) {
-        const bRect = btn.getBoundingClientRect();
+      // 与 PPT→笔记 对称：笔记锚点多写在段尾，取视口顶部 22% 以下第一个锚点，即当前屏幕正在读的那段正文
+      let chosenSecBtn: HTMLButtonElement | null = null;
+      let chosenSlideBtn: HTMLButtonElement | null = null;
+      let firstVisibleIdx = -1;
+      for (let i = 0; i < buttons.length; i++) {
+        const bRect = buttons[i].getBoundingClientRect();
         const bCenter = bRect.top + bRect.height / 2;
-        if (bCenter <= triggerY) {
-          chosenBtn = btn;
-        } else {
+        if (bCenter >= triggerY) {
+          firstVisibleIdx = i;
           break;
         }
       }
-      if (!chosenBtn && buttons.length > 0) {
-        const firstRect = buttons[0].getBoundingClientRect();
-        if (firstRect.top < rect.bottom) {
-          chosenBtn = buttons[0];
+      if (firstVisibleIdx >= 0) {
+        const baseY = buttons[firstVisibleIdx].getBoundingClientRect().top;
+        // 同一行可能同时有 @MM:SS 和 #P页码，一并取该段的首个时间戳与首个页码
+        for (let i = firstVisibleIdx; i < buttons.length; i++) {
+          const btn = buttons[i];
+          if (Math.abs(btn.getBoundingClientRect().top - baseY) > 24) break;
+          if (!chosenSecBtn && btn.hasAttribute("data-seek-sec")) chosenSecBtn = btn;
+          if (!chosenSlideBtn && btn.hasAttribute("data-seek-slide")) chosenSlideBtn = btn;
+          if (chosenSecBtn && chosenSlideBtn) break;
+        }
+      } else if (buttons.length > 0) {
+        // 已滚到整篇最末尾，取最后一个锚点
+        for (let i = buttons.length - 1; i >= 0; i--) {
+          const btn = buttons[i];
+          if (!chosenSecBtn && btn.hasAttribute("data-seek-sec")) chosenSecBtn = btn;
+          if (!chosenSlideBtn && btn.hasAttribute("data-seek-slide")) chosenSlideBtn = btn;
+          if (chosenSecBtn && chosenSlideBtn) break;
         }
       }
 
-      if (chosenBtn) {
-        const secAttr = chosenBtn.getAttribute("data-seek-sec");
-        if (secAttr !== null) {
-          const sec = Number(secAttr);
-          if (Number.isFinite(sec)) {
-            bestTime = sec;
-            const slIdx = slides.findIndex((sl) =>
-              (sl.segments ?? []).some((seg) => bestTime >= seg.start_sec - 1 && bestTime <= seg.end_sec + 1)
-            );
-            if (slIdx >= 0) bestSlide = slIdx + 1;
-          }
+      if (chosenSecBtn) {
+        const sec = Number(chosenSecBtn.getAttribute("data-seek-sec"));
+        if (Number.isFinite(sec)) {
+          bestTime = sec;
+          const slIdx = slides.findIndex((sl) =>
+            (sl.segments ?? []).some((seg) => bestTime >= seg.start_sec - 1 && bestTime <= seg.end_sec + 1)
+          );
+          if (slIdx >= 0) bestSlide = slIdx + 1;
         }
-        const slAttr = chosenBtn.getAttribute("data-seek-slide");
-        if (slAttr !== null) {
-          const idx = Number(slAttr);
-          if (Number.isFinite(idx)) {
-            bestSlide = idx;
+      }
+      if (chosenSlideBtn) {
+        const idx = Number(chosenSlideBtn.getAttribute("data-seek-slide"));
+        if (Number.isFinite(idx)) {
+          bestSlide = idx;
+          if (!chosenSecBtn) {
             const segStart = slides[idx - 1]?.segments?.[0]?.start_sec;
             if (typeof segStart === "number") bestTime = segStart;
           }
@@ -407,7 +473,7 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
       }
 
       onPanelScrollSync("editor", bestTime, bestSlide, ratio);
-    }, 110);
+    }, 60);
   };
 
   return (
@@ -593,6 +659,9 @@ export const NoteEditorPanel: React.FC<NoteEditorPanelProps> = ({
         {noteMode !== "edit" && (
           <div
             ref={previewScrollRef}
+            onWheel={claimEditorScroll}
+            onPointerDown={claimEditorScroll}
+            onTouchStart={claimEditorScroll}
             onScroll={handlePreviewScroll}
             className="min-h-0 h-full overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-field)] px-5 py-4"
           >

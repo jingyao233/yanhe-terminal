@@ -52,7 +52,7 @@ export function sanitizeMermaidCode(raw: string): string {
     ) {
       return trimmed;
     }
-    if (!/[()\[\]{}:;"'<>]/.test(trimmed)) {
+    if (!/[()\[\]{}:;"'<>|]/.test(trimmed)) {
       return trimmed;
     }
     const safe = trimmed.replace(/"/g, "#quot;");

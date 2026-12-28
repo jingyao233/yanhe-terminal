@@ -3,8 +3,8 @@
 @import "./styles/ambient.css";
 @import "./styles/print.css";
 
-/* Hide OS cursor only when the RhineLab reticle plugin is active
-   Transparent 1x1 SVG cursor prevents Windows Chromium scrollbar/splitter fallback */
+/* Hide OS cursor only when the RhineLab reticle plugin is active.
+   Native `cursor: none !important` avoids Windows Chromium caching a broken SVG data-URI as IDC_ARROW after modal dialogs. */
 [data-rhine-cursor="true"],
 [data-rhine-cursor="true"] *,
 [data-rhine-cursor="true"] *::before,
@@ -16,7 +16,7 @@
 [data-rhine-cursor="true"] ::-webkit-scrollbar-corner,
 [data-rhine-cursor="true"] [role="separator"],
 [data-rhine-cursor="true"] [data-separator] {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E") 0 0, none !important;
+  cursor: none !important;
 }
 
 body {

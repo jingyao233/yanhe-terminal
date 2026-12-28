@@ -28,6 +28,7 @@ export const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
             startOnLoad: false,
             theme: "neutral",
             securityLevel: "loose",
+            suppressErrorRendering: true,
             flowchart: { useMaxWidth: false, htmlLabels: true, curve: "basis", padding: 20, nodeSpacing: 36, rankSpacing: 44 },
             themeVariables: { fontSize: "14px" },
           });
@@ -44,6 +45,8 @@ export const MermaidBlock: React.FC<{ code: string }> = ({ code }) => {
             }
           })
           .catch((e) => {
+            document.getElementById(id)?.remove();
+            document.getElementById(`d${id}`)?.remove();
             if (alive) setErr(String(e));
           });
       });

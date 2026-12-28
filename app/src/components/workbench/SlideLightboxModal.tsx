@@ -298,10 +298,19 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                     @{Math.round(sessionDetail.slides[lightboxIndex].segments[0].start_sec)}s
                   </span>
                 )}
-                {sessionDetail.slides[lightboxIndex].steps &&
-                  sessionDetail.slides[lightboxIndex].steps!.length > 0 && (
+                {(() => {
+                  const rawSteps = sessionDetail.slides[lightboxIndex].steps || [];
+                  const seenImgs = new Set<string>();
+                  const displaySteps = rawSteps.filter((st) => {
+                    const key = st.image || "";
+                    if (key && seenImgs.has(key)) return false;
+                    if (key) seenImgs.add(key);
+                    return true;
+                  });
+                  if (displaySteps.length === 0) return null;
+                  return (
                     <div className="flex items-center border border-[var(--rl-line)] bg-[var(--rl-field)] p-0.5 text-[10px]">
-                      {sessionDetail.slides[lightboxIndex].steps!.map((st, sIdx) => (
+                      {displaySteps.map((st, sIdx) => (
                         <button
                           key={`${st.image}-${sIdx}`}
                           type="button"
@@ -312,7 +321,7 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                               : "text-[var(--rl-muted)] hover:text-[var(--rl-ink)]"
                           }`}
                         >
-                          {st.label || `步 ${sIdx + 1}`}
+                          {`步 ${sIdx + 1}`}
                         </button>
                       ))}
                       <button
@@ -327,7 +336,8 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                         完整
                       </button>
                     </div>
-                  )}
+                  );
+                })()}
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -616,9 +626,16 @@ export const SlideLightboxModal: React.FC<SlideLightboxModalProps> = ({
                   src={`${engineUrl}/api/slides/image?path=${encodeURIComponent(
                     (() => {
                       const cur = sessionDetail.slides[lightboxIndex];
+                      const seenImgs = new Set<string>();
+                      const displaySteps = (cur.steps || []).filter((st) => {
+                        const key = st.image || "";
+                        if (key && seenImgs.has(key)) return false;
+                        if (key) seenImgs.add(key);
+                        return true;
+                      });
                       const rel =
-                        activeStepIdx !== null && cur.steps?.[activeStepIdx]?.image
-                          ? cur.steps[activeStepIdx].image
+                        activeStepIdx !== null && displaySteps[activeStepIdx]?.image
+                          ? displaySteps[activeStepIdx].image
                           : cur.image;
                       return `${sessionDetail.session_dir}/slides/${rel}`;
                     })()

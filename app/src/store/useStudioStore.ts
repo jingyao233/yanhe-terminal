@@ -70,6 +70,7 @@ export function useStudioStore() {
     percent: 0,
     message: "点击「检查更新」即可比对 GitHub 最新版本",
     releaseNotes: "",
+    currentReleaseNotes: "",
     downloadUrl: "",
   });
   const [dismissedUpdateVersion, setDismissedUpdateVersion] = useState<string>(

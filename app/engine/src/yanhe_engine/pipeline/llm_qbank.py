@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 
@@ -60,9 +61,9 @@ class QbankLlmMixin:
         if not cleaned:
             raise ValueError("往年真题内容为空")
 
-        # Chunk long papers (~6500 chars each) so LLM outputs stay valid JSON without truncation
+        # Chunk long papers (~3000 chars each) so LLM JSON outputs never get truncated at max_tokens=4096
         chunks: list[str] = []
-        step = 6500
+        step = 3000
         if len(cleaned) <= step:
             chunks = [cleaned]
         else:
@@ -90,8 +91,8 @@ class QbankLlmMixin:
             "- explanation: 若原文含解析则提取；否则留空 `\"\"`\n"
             "只输出纯 JSON 数组本身，不要 Markdown 解释文字。"
         )
-        all_items: list[dict[str, Any]] = []
-        for idx, chunk in enumerate(chunks, 1):
+        def _run_chunk(idx_and_chunk: tuple[int, str]) -> list[dict[str, Any]]:
+            idx, chunk = idx_and_chunk
             user = (
                 f"课程：{course_name}\n"
                 f"试卷名称：{paper_name or '往年真题'}\n"
@@ -100,7 +101,16 @@ class QbankLlmMixin:
                 f"【试卷原文】：\n{chunk}"
             )
             raw = self._chat(system, user, max_tokens=4096, retries=2)
-            parsed = self._parse_json_array_loose(raw or "")
+            return self._parse_json_array_loose(raw or "")
+
+        if len(chunks) > 1:
+            with ThreadPoolExecutor(max_workers=min(3, len(chunks))) as pool:
+                chunk_results = list(pool.map(_run_chunk, enumerate(chunks, 1)))
+        else:
+            chunk_results = [_run_chunk((1, chunks[0]))]
+
+        all_items: list[dict[str, Any]] = []
+        for parsed in chunk_results:
             for offset, obj in enumerate(parsed, 1):
                 obj["source"] = "past_paper"
                 if year:
@@ -121,9 +131,10 @@ class QbankLlmMixin:
             raise RuntimeError("请先在系统设置中配置支持视觉识图的大模型 API Key")
         if not image_data_urls:
             raise ValueError("未提供待识别的试卷图片")
-        page_texts: list[str] = []
         client = self._get_client()
-        for idx, url in enumerate(image_data_urls, 1):
+
+        def _ocr_page(idx_and_url: tuple[int, str]) -> str:
+            idx, url = idx_and_url
             resp = client.chat.completions.create(
                 model=self.policy.model,
                 messages=[
@@ -148,8 +159,14 @@ class QbankLlmMixin:
             )
             txt = (resp.choices[0].message.content or "").strip() if resp.choices else ""
             self._record_usage(resp, 800, len(txt))
-            if txt:
-                page_texts.append(f"## 第 {idx} 页\n\n{txt}")
+            return f"## 第 {idx} 页\n\n{txt}" if txt else ""
+
+        if len(image_data_urls) > 1:
+            with ThreadPoolExecutor(max_workers=min(3, len(image_data_urls))) as pool:
+                page_texts = [t for t in pool.map(_ocr_page, enumerate(image_data_urls, 1)) if t]
+        else:
+            t0 = _ocr_page((1, image_data_urls[0]))
+            page_texts = [t0] if t0 else []
         merged = "\n\n".join(page_texts).strip()
         if not merged:
             raise RuntimeError("视觉模型未识别出有效文字，请确认当前模型支持图片输入（如 qwen3-vl-plus / gemini-2.5-flash / gpt-4o）")

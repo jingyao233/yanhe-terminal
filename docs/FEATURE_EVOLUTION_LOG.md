@@ -46,6 +46,13 @@
 - **算法/设计思路**：`_days_until_exam` 在未设手动考试日时自动兜底读取 `_config/schedule.json` 中本课程未完成的最近 `exam` 日期；`QuestionBankPanel.tsx` 保留 `F` 标记存疑全局语义，选“错误”补充支持 `X`（`2 / X / Shift+F`）。
 - **解决的问题**：未手动填考试日时 SM-2 间隔也能按课表收紧，判断题单手快捷键更顺手。
 
+### [v0.5.1 后批次三升级 · 2026-12-28] 结构化题库本地极速解析、原题图归档、并发提速与文件夹批量导入
+- **算法/设计思路**：
+  - 新增 `kernel/qbank_structured_parser.py`：跨页流式按 `第 X 题` 切分规整 PDF 题库（兼容跨页续页与一页多题），自动清理竖排断行、双向映射 `✓` 勾号与文字答案为字母 `A`/`BC` 或 `正确`/`错误`、提取 `💡 详解`，仅对含内嵌图片页渲染轻量 JPG（`scale=1.2 / q75`）存入 `_exam_prep/past_papers/assets/` 并挂到 `source_images`。
+  - `pipeline/llm_qbank.py`：普通试卷分片 `6500 → 3000` 字防 `max_tokens=4096` 截断丢题；长卷拆题与扫描版识图改用 3 线程并发保序归并。
+  - `routers/qbank.py` + `qbank_models.py` + `QuestionBankPanel.tsx`：新增 `scan-folder` 与 `asset` 安全接口；放行 `.png/.jpg/.jpeg/.webp/.bmp` 图片直传识图与原图归档；支持文件夹批量导入、自动推断年份/试卷名、实时进度条（阶段/进度/已耗时）与单卡展开查看原题原图。
+- **解决的问题**：解决真实 1,188 页题库 PDF 此前因大模型截断丢掉 80.7% 题目（`194 → 1,005` 题）、87/130 选择题非字母答案导致判分全错、985 页原题图片全丢、无进度条、不能选文件夹与导入图片的问题。
+
 ---
 
 ## 02. 考前精编讲义
@@ -144,6 +151,13 @@
   - 考前复习 `ExamPrepView.tsx` 升级为 `精编讲义 | 题库专训 | 收藏 PPT` 三页签（按课程独立记忆），新增 `FavoriteSlidesPanel.tsx` 支持跨课分组缩略图浏览、备注编辑、取消收藏、点图跳回工作台定位与一键导出省墨精选 PDF。
 - **解决的问题**：打通重点 PPT 的“标记 → 单节筛选 → 跨课集中复习 → 备注提示 → 一键打印精选讲义”完整闭环。
 
+### [v0.5.1 后批次四重构 · 2026-12-28] 工作台三栏同步滚动重构（主动抢占 + 瞬跟 + 插值）
+- **算法/设计思路**：
+  - `WorkbenchView.tsx` 中央互斥锁从 `1400ms` 降至 `260ms` 并新增 `handleClaimScrollOwner()`；`NoteEditorPanel.tsx`、`TranscriptPanel.tsx`、`SlidePreviewPanel.tsx` 在 `onWheel`/`onPointerDown`/`onTouchStart` 时立即清除本地静音锁并抢占主动权。
+  - 区分主动点击跳转（保留 `smooth` + 高亮脉冲）与被动跟随滚动（改为 `auto` 瞬跟 + `220ms` 护栏 + `28px` 死区 + `60ms` 防抖），消除连续滚轮反复打断平滑动画及 `content-visibility: auto` 下的远距估高漂移。
+  - `NoteEditorPanel.tsx` 分别追踪最近越过阅读线的 `[MM:SS]` 与 `[PPT_X]`，确保回看段真实时间戳不被 `[PPT_X]` 覆写回开课开头；`>150s` 锚点空档改为前后最近两锚点线性插值；`SlidePreviewPanel.tsx` 去除冗余 `sessionDetail.slides` 引用依赖。
+- **解决的问题**：彻底解决切换滚动栏前 1.4 秒被吞、被动跟随粘滞抽动、回看段把逐字稿踹回开课开头及锚点空档乱蹦章节的问题。
+
 ---
 
 ## 04. 视频抽帧过滤与切片合并
@@ -205,6 +219,13 @@
   - `pipeline/ppt_filter.py`：修复 `GlobalSlideDeduplicator.match_existing()` 的 `<4 / >=4` token 死角（此前标题页 3 词 + 动图噪点页 4 词两头不命中直接当新页），新增“较小集合词数 `<= 5`、`pHash <= 6` 且包含率 `>= 0.5`”兜底合并规则。
   - `pipeline/model_hub.py`：`_build_lecture_time_chunks()` 在无逐字稿（未勾语音转写）但有 PPT 时改为生成纯课件按页分块交由 AI 整理，不再直接 `return []` 掉回碎片模板；`note_synthesizer.py` 过滤 `抖音号`/`抖音`/单字与纯符号行；`OverviewConsole.tsx` 在未勾转写但勾选笔记时展示明确提示。
 - **解决的问题**：用《机械工程基础I》第 15 周真实反馈包验证，**`165` 页重复动图帧直接合并至 `127` 页（剔除 38 张重复 `思考题` 动图帧）**，同时保留带老师手写新公式 `F=3n-2PL-PH` 的页面不被误杀；档案库不再出现删不掉的 `_exam_prep`；没勾语音转写时不再吐满屏 `SLIDE_001` 碎片。
+
+### [v0.5.1 后批次二治根修复 · 2026-12-28] 单调步骤序号、is_settled 防过渡帧、真视频区间反杀碎帧与首段保护
+- **算法/设计思路**：
+  - `ppt_filter.py`：`archive_step_image()` 改为从已有 `steps` 与磁盘文件名取最大序号 + 1（避免 `len+1` 在 `pop(1)` 后反复覆盖 `_s07.png`），写入前按 SHA-1 去重，淘汰旧中间步后自动重编 `步 1 ~ 步 N`；`_merge_slide_segments()` 永远保留首次出现段 `ordered[0]`，仅剪除后续 `< 3s` 短回看毛刺；新增 `prune_video_fragment_slides()` 清理严格落在已确认视频区间内、仅 1 段且停留 `<= 12s` 的碎字幕假 PPT（保护视频前的宿主 PPT 与回看页）。
+  - `slide_extractor.py`：持续运动期间兜底抓拍放宽至 `4.0s` 并附带 `is_settled=False` 标记（停稳态=`True`）；过渡帧被停稳帧替代时直接覆盖主图、不归档进 `steps/`；视频切片导出前用 `_is_real_video_motion` 确认区间并清理碎字幕帧，切片上限 `12 → 24`。
+  - `SlideLightboxModal.tsx`：前端兜底对历史旧课次重复的 `steps[].image` 自动去重并按连续 `步 1..N` 显示。
+- **解决的问题**：彻底消灭 28 页真实产物出现的「步 1 → 步 7、步 7、步 7……」重复覆盖、动效过渡帧污染历史步、内嵌带字幕科普视频切碎成假 PPT 与撞爆 12 段上限，以及 `slide_007` 时间轴倒退。
 
 ---
 
@@ -295,6 +316,13 @@
   - `SettingsUpdateTab.tsx` 放宽更新说明区至 `max-h-64`、优化可读排版并在无更新时也展示当前版本说明；`App.tsx` 左下角更新浮窗预览放宽至 4 行。
 - **解决的问题**：修复正式安装包模式下更新说明被写死成一句话空话、国内直连 API 超时无说明、以及设置页说明框过窄（仅 4 行）的问题。
 
+### [v0.5.1 后本地补丁 · 2026-12-28] 更新说明 Markdown 渲染、本版默认折叠与新版并列展示
+- **算法/设计思路**：
+  - 新增 `app/src/components/settings/ReleaseNotesMarkdown.tsx`，纯 React JSX 安全渲染标题/列表/加粗/行内代码/分隔线（无 `dangerouslySetInnerHTML`，零新依赖），并提供 `stripReleaseNotesMarkdown()` 给左下角更新浮窗去符号。
+  - `app/electron/main.ts` 检查更新时有新版则并行拉取 `current_release_notes`；前端 `storeHelpers.ts` / `useStudioStore.ts` / `useAppUpdateActions.ts` 新增 `currentReleaseNotes` 保存本版说明。
+  - `SettingsUpdateTab.tsx` 在有新版本时默认展开新版说明，当前版本说明统一默认折叠（点击展开）。
+- **解决的问题**：解决更新说明裸露 Markdown 符号、有新版时丢失当前版本说明、以及当前版本说明默认占篇幅的问题。
+
 ---
 
 ## 08. 新手引导
@@ -365,6 +393,10 @@
 ### [v0.4.0 后暗坑清理 · 2026-12-22] 省墨讲义按索引排页与浅色批注对比度保护
 - **算法/设计思路**：`kernel/handout.py` 新增 `_ordered_slide_files()` 优先读取 `slides_index.json` 顺序（缺失时兜底按文件名排）；新增 `_darken_pale_annotation()`，在触发底图反色时对白/浅黄等过亮批注笔迹做压暗保护。
 - **解决的问题**：修复省墨讲义页序与索引不一致、以及深色幻灯片反色后浅色批注打印看不清的问题。
+
+### [v0.5.1 后本地补丁 · 2026-12-28] Mermaid 节点竖线转引号与禁用底部漏错
+- **算法/设计思路**：`noteBlockParser.ts` 的 `sanitizeMermaidCode()` 引号判定正则补加 `|`，确保 `C[增广矩阵 A|b]` 自动转为 `C["增广矩阵 A|b"]`；`MermaidBlock.tsx` 在 `mermaid.initialize()` 中设置 `suppressErrorRendering: true` 并在 `.catch()` 中清理 `#id` / `#did` 残留 DOM。
+- **解决的问题**：解决节点文字含 `|` 引发 `got 'PIPE'` 解析报错及 Mermaid 12 将报错 SVG 漏在页面最底部的问题。
 
 ---
 
@@ -456,6 +488,10 @@
 - **解决的问题**：告别各皮肤仅靠静止网格/点阵撑场的平淡感，让每套皮肤一眼就有独特“活气”，同时绝不挡阅读、不抢点击。
 - **双层无遮挡升级（同日）**：因重面板（工作台/考前复习/规划/总览）底色不透明导致 `z-0` 边角动效被盖住，拆分为 **`z-0` 背景大光晕层**（日光/星云/焦散/安全灯/叶绿潮汐）+ **`z-20` 紧凑贴边前景微饰层**（雷达/星轨/双环/刻度盘/游标/涟漪缩小贴右下角降透至 `0.44~0.50`，CRT 波形与地铁轨道贴底边，苔藓气泡贴最左右安全边距，严守 `pointer-events-none` 且低于 `z-50+` 弹窗与 `z-[9999]` 光标）。
 
+### [v0.5.1 后本地补丁 · 2026-12-28] 原生选择框关闭后防系统光标泄漏
+- **算法/设计思路**：`app/electron/main.ts` 在 `dialog:pick-file` / `dialog:pick-directory` 关闭后主动 `mainWindow.focus()` 与 `mainWindow.webContents.focus()`；`RhineCursor.tsx` 监听 `focus` / `visibilitychange` / `pointerenter` 强制刷新根元素 `cursor: none !important` 后下一帧还原，促使 Windows Chromium 立即收起系统箭头。
+- **解决的问题**：修复选完文件/文件夹返回软件后，系统箭头光标残留并与自制准星光标重叠的问题。
+
 ---
 
 ## 16. 存储治理、加密安全、容错自愈与备份
@@ -507,3 +543,29 @@
   - **第 3 期（前端模块化）**：`app/src/index.css`（1,860→449 行）拆出 `styles/themes.css`、`styles/ambient.css`、`styles/print.css`；`RichNotePreview.tsx`（1,344→377 行）拆出 `lib/noteBlockParser.ts`、`components/noteBlocks/MermaidBlock.tsx`、`components/noteBlocks/ChartBlocks.tsx`；`QuestionBankPanel.tsx` 抽离纯类型与判题工具 `components/examPrep/qbankUtils.ts`。
   - **第 4 期（Electron 主进程）**：`app/electron/main.ts`（1,674→1,132 行）抽离 `app/electron/authWindows.ts`（延河 Token 登录与北理 CAS 抓取窗口），并同步将 `app/electron/authWindows.ts` 纳入 `prepare-ui-bundle.mjs` 的 `base_hash`。
 - **解决的问题**：项目磁盘占用从 `12,673.56 MB` 降至 `8,519.34 MB`（净省 **4,154.22 MB / 4.06 GB**），根目录恢复整洁，前后端与 Electron 多个巨无霸单文件拆解为职责清晰的独立模块，且全部接口/导出签名/UI 行为保持零破坏。
+
+
+### [v0.5.1 后题库纯净内嵌图提取、答案反推与整卷分页 · 2026-12-28] 题库 PDF 深度治根与刷题体验修复
+- **算法/设计思路**：
+  - `qbank_structured_parser.py`：废弃带绿底对勾/黄框答案且串题的整页 A4 截图，改为直接提取 PDF 内嵌 `FPDF_PAGEOBJ_IMAGE` 纯净原图（自动过滤 `<30×30` 的 `14×16` 破图占位符并如实标记 `has_figure_ref`）；通过 `textpage.search` + `get_charbox` 定位每页 `第 X 题`、`选择一项`、`反馈`、`正确答案是`、`详解` 的纵向坐标，将图片拆分为 `source_images`（题干图）、`option_images`（选项图 A-F）、`explanation_images`（详解图，仅展开答案后显示）；对文本答案为空的看图选择题，用 SHA-1 与同尺寸 `16×16` 缩略图 L1 距离比对答案区图片与选项图，自动反推单/多选正确答案字母。
+  - 文本解析修复：放宽 `反\s*馈` 边界匹配解决中文/英文紧贴漏切；拆开粘连选项（`1:2E. 1:1`、`点CD. 点D`）；兼容数字编号选择题（`1. A / 2. D / 3. C / 4. B`）；修复竖排单字断行导致判断题/选择题误判（如第 215/266/1001/1002 题）。
+  - `qbank_models.py`：新增 `option_images: dict[str, str]` 与 `explanation_images: list[str]`（兼容旧数据默认空）；手动点击「掌握」立刻变为 `mastered`（不再先变 `fuzzy`）。
+  - `qbankUtils.ts` & `QuestionBankPanel.tsx`：`sheet` 整卷模式加每页 30 题分页（消除划入题目区 1~2 秒卡顿）；单卡精刷默认左图右题显示纯净题干图，单卡与整卷均在选项按钮内直接渲染选项图，详解图仅在展开答案后出现。
+- **解决的问题**：
+  - 真实 1,188 页《机械工程题库》实测：`EMPTY_ANS` 从 `164 → 7`（自动找回 157 道答案，含 131 道看图选择题和 26 道竖排判断题）；`BAD_OPT_COUNT` 从 `103 → 0`（无 `反馈`/`正确答案`/`你的回答` 残留）；`GLUED_OPT_COUNT` 从 `2 → 0`；`BAD_STEM_COUNT` 从 `1 → 0`；`EXPORTED_PNGS=953`（纯净去重 PNG，题干图 709 题、选项图 199 题、详解图 123 题）；`DISK_TOTAL=1005`，二次导入去重 `added=0, skipped=1005`。
+- **可能带来的问题**：
+  - 第 24 题原 PDF 换行碎片仍导致答案仅匹配出 `'B'`（应为 `'BC'`）且 E 选项末尾残留 `, 5:1`；第 477 题 D 选项末尾残留 `'r iscorrec'`；第 1002 题 4 张选项图暂时归入 `source_images`（仍可完整看图做题）。原 PDF 有 12 页自带 `14×16` 破图占位符（源稿缺图，已如实标注）。
+
+### [v0.5.1 后补修 · 2026-12-28] 修复透明底线条图黑块与整卷跨页跳转不同步
+- **算法/设计思路**：`qbank_structured_parser.py` 改用 `obj.get_bitmap(render=True)` 并将 `RGBA`/`LA`/带透明通道的 `P` 图在纯白底 `(255,255,255,255)` 上 `alpha_composite` 后再转 `RGB`，保留原生像素尺寸且不带底层高亮色块；`QuestionBankPanel.tsx` 的 `jumpToQuestionId()` 在整卷模式下先计算目标页码 `Math.floor(idx / 30)` 并切页，再通过 `pendingSheetScrollRef` + `useEffect` 在切页渲染完成后平滑滚动定位。
+- **解决的问题**：全库黑块图从 `152` 张降至 **`0`** 张（导出唯一 PNG 由 `953` 恢复为 `1,240` 张，如第 234、235 题由 `mean=0.0` 恢复为 `229.5 / 231.0`）；点击左侧列表超出本页的题目（如 `#35`）可自动翻页并滚动到对应题卡。
+
+### [v0.5.1 后补修 · 2026-12-28] 多选漏选/已选对/误选三态显式标出
+- **算法/设计思路**：`QuestionBankPanel.tsx` 在 `single` 单卡和 `sheet` 整卷两个模式的选项渲染中，新增 `isMissed = revealed && isMulti && !picked && expectedSet.includes(letter)` 与 `isCorrectPick = revealed && picked && expectedSet.includes(letter)`；分别用琥珀黄底+`漏选`标签、绿底+`已选对`标签、红底+`误选`标签显式区分，解决只选一项时漏选项与已选项混淆看不清的问题。
+
+### [v0.5.1 后补修 · 2026-12-28] 修复弹窗关闭后系统光标与自定义准星重合
+- **算法/设计思路**：`app/src/index.css` 将易被 Windows Chromium 在模态弹窗后误缓存成系统默认箭头的 `1×1` SVG data-URI 改为原生 `cursor: none !important`（保留滚动条/分隔条全选择器覆盖）；`RhineCursor.tsx` 的 `refreshNativeCursorHide()` 改为切换 `data-rhine-cursor` 属性并强制回流以丢弃旧缓存光标，同时在卸载时清除内联 `cursor`；`app/electron/main.ts` 的 `refreshCursorAfterDialog()` 在关闭对话框后 30ms 与 120ms 各发送一次 `x+1 → x` 真实位移以防 Chromium 将原位 `mouseMove` 去重忽略。
+
+### [v0.5.2 正式发版 · 2026-12-28] 题库纯净配图大升级、PPT 分步视频治根、同步滚动与光标修复
+- **算法/设计思路**：汇总发布批次一～四及后续全量审查修复：新增 `qbank_structured_parser.py`（纯净内嵌图分类 + 白底合成清零黑块 + 图片指纹反推答案 + 选项噪声清零）、整卷 30 题/页分页与跨页同步、多选 `已选对/漏选/误选` 三态、点「掌握」立即生效、PPT 分步单调去重与视频区间反杀碎字幕、工作台三栏原生平滑同步滚动、`ReleaseNotesMarkdown.tsx` 安全渲染、以及 `index.css`/`RhineCursor.tsx`/`main.ts` 弹窗后双光标重合修复。
+- **解决的问题**：版本升至 `v0.5.2`，`app/package.json`、`RELEASE_NOTES.md`、`ARCHITECTURE.md`、`HANDOFF.md` 已全部同步对齐（无遗漏旧版本号）；后端 `197/197`、前端 `5/5`、`npm run build` 全绿。

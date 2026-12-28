@@ -28,6 +28,7 @@ import { RhineAmbientDecor } from "./components/RhineAmbientDecor";
 import { RhineOnboardingModal, shouldShowOnboarding } from "./components/RhineOnboardingModal";
 import { RhineModuleSkeleton } from "./components/RhinePageStates";
 import { OverviewConsole } from "./components/overview/OverviewConsole";
+import { stripReleaseNotesMarkdown } from "./components/settings/ReleaseNotesMarkdown";
 import { CourseArchiveView } from "./components/archive/CourseArchiveView";
 import { getThemePageTransition } from "./lib/themeMotion";
 import { ENGINE_URL, useStudioStore, type ThemeMode, type Tier } from "./store/useStudioStore";
@@ -47,7 +48,10 @@ declare global {
       minimize: () => Promise<void>;
       maximize: () => Promise<void>;
       close: () => Promise<void>;
-      pickFile: (filters?: { name: string; extensions: string[] }[]) => Promise<string | null>;
+      pickFile: {
+        (filters?: { name: string; extensions: string[] }[], multi?: false): Promise<string | null>;
+        (filters: { name: string; extensions: string[] }[] | undefined, multi: true): Promise<string[]>;
+      };
       pickDirectory: () => Promise<string | null>;
       openPath: (targetPath: string) => Promise<string>;
       openExternal?: (url: string) => Promise<string>;
@@ -66,6 +70,7 @@ declare global {
         update_kind?: "ui_bundle" | "full_installer" | "none";
         bundle_size_mb?: number;
         release_notes?: string;
+        current_release_notes?: string;
         message: string;
       }>;
       downloadPackagedUpdate?: (mirrorPrefix?: string) => Promise<{ ok: boolean; message?: string }>;
@@ -835,7 +840,7 @@ export default function App() {
                 </div>
                 {store.appUpdate.releaseNotes && (
                   <div className="mt-1.5 line-clamp-4 whitespace-pre-wrap text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
-                    {store.appUpdate.releaseNotes}
+                    {stripReleaseNotesMarkdown(store.appUpdate.releaseNotes)}
                   </div>
                 )}
                 <div className="mt-3 flex items-center gap-2">

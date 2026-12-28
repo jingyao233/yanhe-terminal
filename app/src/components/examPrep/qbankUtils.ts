@@ -27,6 +27,9 @@ export interface QBankItem {
   session_folder: string;
   slide_num: number | null;
   has_figure_ref: boolean;
+  source_images?: string[];
+  option_images?: Record<string, string>;
+  explanation_images?: string[];
   parent_qid?: string;
   parent_ref?: string;
   stem: string;

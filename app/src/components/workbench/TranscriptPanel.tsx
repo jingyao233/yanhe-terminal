@@ -21,6 +21,7 @@ interface TranscriptPanelProps {
     slideIndex: number | null,
     ratio: number
   ) => void;
+  onClaimScrollOwner?: (source: "slides" | "editor" | "transcript") => void;
   seekTo: (sec: number) => void;
   onReproofTranscript: () => Promise<void>;
   onExportSrt: () => void;
@@ -39,6 +40,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
   scrollSyncTarget = null,
   totalDurationSec = 0,
   onPanelScrollSync,
+  onClaimScrollOwner,
   seekTo,
   onReproofTranscript,
   onExportSrt,
@@ -83,23 +85,25 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
     return bestIdx;
   };
 
-  const scrollContainerToItem = (idx: number) => {
+  const scrollContainerToItem = (idx: number, smooth = true) => {
     const container = listScrollRef.current;
     const el = itemRefs.current[idx];
-    if (!container || !el) return;
+    if (!container || !el) return false;
     const cRect = container.getBoundingClientRect();
     const eRect = el.getBoundingClientRect();
     const topPad = Math.min(120, Math.max(40, container.clientHeight * 0.22));
-    const targetTop = container.scrollTop + (eRect.top - cRect.top) - topPad;
-    container.scrollTo({ top: Math.max(0, targetTop), behavior: "smooth" });
+    const targetTop = Math.max(0, container.scrollTop + (eRect.top - cRect.top) - topPad);
+    if (!smooth && Math.abs(targetTop - container.scrollTop) < 28) return false;
+    container.scrollTo({ top: targetTop, behavior: "smooth" });
+    return true;
   };
 
   useEffect(() => {
     if (syncPulse <= 0) return;
-    ignoreScrollUntilRef.current = Date.now() + 1400;
+    ignoreScrollUntilRef.current = Date.now() + 900;
     const idx = findClosestIndex(linkedTimeSec);
     if (idx >= 0) {
-      scrollContainerToItem(idx);
+      scrollContainerToItem(idx, true);
     }
   }, [syncPulse, linkedTimeSec]);
 
@@ -116,10 +120,16 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
             Math.max(0, Math.round(scrollSyncTarget.ratio * (filteredSegments.length - 1)))
           );
     if (idx >= 0) {
-      ignoreScrollUntilRef.current = Date.now() + 1400;
-      scrollContainerToItem(idx);
+      if (scrollContainerToItem(idx, false)) {
+        ignoreScrollUntilRef.current = Date.now() + 1200;
+      }
     }
   }, [syncScroll, scrollSyncTarget]);
+
+  const claimTranscriptScroll = () => {
+    ignoreScrollUntilRef.current = 0;
+    onClaimScrollOwner?.("transcript");
+  };
 
   const handleTranscriptScroll = () => {
     if (!syncScroll || !onPanelScrollSync) return;
@@ -164,7 +174,7 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
         (sl.segments ?? []).some((s) => st >= s.start_sec - 1 && st <= s.end_sec + 1)
       );
       onPanelScrollSync("transcript", st, slIdx >= 0 ? slIdx + 1 : null, ratio);
-    }, 110);
+    }, 60);
   };
 
   const handleReproofClick = async () => {
@@ -218,6 +228,9 @@ export const TranscriptPanel: React.FC<TranscriptPanelProps> = ({
       </div>
       <div
         ref={listScrollRef}
+        onWheel={claimTranscriptScroll}
+        onPointerDown={claimTranscriptScroll}
+        onTouchStart={claimTranscriptScroll}
         onScroll={handleTranscriptScroll}
         className="min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1 text-[13.5px] leading-[1.7]"
       >

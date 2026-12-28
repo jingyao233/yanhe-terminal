@@ -296,7 +296,7 @@ def _merge_and_export_video_clips(
         for m in merged
         if (m["end_sec"] - m["start_sec"]) >= 6.0
         and _is_real_video_motion(video_path, float(m["start_sec"]), float(m["end_sec"]))
-    ][:12]
+    ][:24]
     if not valid:
         for old_clip in slides_dir.glob("clip_*.mp4"):
             old_clip.unlink(missing_ok=True)
@@ -427,6 +427,7 @@ def extract_slides_stage(
     last_submitted_dhash: int | None = None
     last_submitted_grid_bgr: np.ndarray | None = None
     last_valid_slide: CanonicalSlide | None = None
+    last_valid_is_settled: dict[str, bool] = {}
     pending_change_sec: float | None = None
     # 同一页在屏期间“补拍”用的状态：基准画面、本页已补拍次数、本课已补拍总次数。
     page_settled_fine: np.ndarray | None = None
@@ -541,6 +542,7 @@ def extract_slides_stage(
         obs_start, obs_end, clean_frame, fut = entry[0], entry[1], entry[2], entry[3]
         refresh_target: CanonicalSlide | None = entry[4] if len(entry) > 4 else None
         has_taskbar: bool | None = entry[5] if len(entry) > 5 else None
+        frame_is_settled: bool = bool(entry[6]) if len(entry) > 6 else True
         ocr_text = fut.result()
         eval_res = evaluate_frame_is_ppt(
             clean_frame,
@@ -568,7 +570,10 @@ def extract_slides_stage(
             if eval_res.is_ppt and dedup.refresh_slide_text(
                 refresh_target, ocr_text=ocr_text, phash_str=eval_res.phash, grid_diff=gdiff_refresh
             ):
-                if gdiff_refresh is None or gdiff_refresh.has_significant_change or gdiff_refresh.has_occlusion:
+                prev_was_settled = last_valid_is_settled.get(refresh_target.slide_id, True)
+                if prev_was_settled and (
+                    gdiff_refresh is None or gdiff_refresh.has_significant_change or gdiff_refresh.has_occlusion
+                ):
                     dedup.archive_step_image(
                         refresh_target,
                         start_sec=refresh_target.segments[0].start_sec if refresh_target.segments else obs_start,
@@ -580,6 +585,7 @@ def extract_slides_stage(
                         refresh_target.image_path.write_bytes(buf.tobytes())
                     except Exception:
                         pass
+                last_valid_is_settled[refresh_target.slide_id] = frame_is_settled
             # 补拍的这一帧同样属于这一页在屏时间，别把窗口截断在补拍时刻。
             if refresh_target.segments:
                 refresh_target.segments[-1].end_sec = max(refresh_target.segments[-1].end_sec, obs_end)
@@ -610,7 +616,10 @@ def extract_slides_stage(
             if last_valid_slide is not None and dedup.is_progressive_step_of(
                 last_valid_slide, eval_res.phash, ocr_text, grid_diff=prog_gdiff
             ):
-                if prog_gdiff is None or prog_gdiff.has_significant_change or prog_gdiff.has_occlusion:
+                prev_was_settled = last_valid_is_settled.get(last_valid_slide.slide_id, True)
+                if prev_was_settled and (
+                    prog_gdiff is None or prog_gdiff.has_significant_change or prog_gdiff.has_occlusion
+                ):
                     dedup.archive_step_image(
                         last_valid_slide,
                         start_sec=last_valid_slide.segments[0].start_sec if last_valid_slide.segments else obs_start,
@@ -629,6 +638,7 @@ def extract_slides_stage(
                     start_sec=obs_start,
                     end_sec=obs_end,
                 )
+                last_valid_is_settled[last_valid_slide.slide_id] = frame_is_settled
             else:
                 slide_num = len(dedup.slides) + 1
                 img_path = session_paths.slides / f"slide_{slide_num:03d}.png"
@@ -645,6 +655,7 @@ def extract_slides_stage(
                         img_path.write_bytes(buf.tobytes())
                     else:
                         Image.fromarray(cv2.cvtColor(clean_frame, cv2.COLOR_BGR2RGB)).save(img_path)
+                    last_valid_is_settled[slide.slide_id] = frame_is_settled
                 else:
                     # 优胜劣汰：回翻或重播命中旧页时，如果新帧明显更完整，归档旧图并升级主图。
                     revisit_gdiff: GridDiffStats | None = None
@@ -660,17 +671,19 @@ def extract_slides_stage(
                     if dedup.refresh_slide_text(
                         slide, ocr_text=ocr_text, phash_str=eval_res.phash, grid_diff=revisit_gdiff
                     ):
-                        dedup.archive_step_image(
-                            slide,
-                            start_sec=slide.segments[0].start_sec if slide.segments else obs_start,
-                            end_sec=slide.segments[-1].end_sec if slide.segments else obs_end,
-                        )
+                        if last_valid_is_settled.get(slide.slide_id, True):
+                            dedup.archive_step_image(
+                                slide,
+                                start_sec=slide.segments[0].start_sec if slide.segments else obs_start,
+                                end_sec=slide.segments[-1].end_sec if slide.segments else obs_end,
+                            )
                         ok, buf = cv2.imencode(".png", clean_frame)
                         if ok:
                             try:
                                 slide.image_path.write_bytes(buf.tobytes())
                             except Exception:
                                 pass
+                        last_valid_is_settled[slide.slide_id] = frame_is_settled
                     if last_valid_slide is not None and last_valid_slide.slide_id != slide.slide_id:
                         revisit_merged += 1
                 last_valid_slide = slide
@@ -694,6 +707,7 @@ def extract_slides_stage(
             cur_dhash = int(np.packbits(bits).view(np.uint64)[0])
 
             should_submit_ocr = False
+            submit_is_settled = True
             if prev_thumb is None or prev_dhash is None:
                 prev_thumb = gray_small
                 prev_dhash = cur_dhash
@@ -712,8 +726,8 @@ def extract_slides_stage(
                     last_motion_sec = cur_sec
                     last_pending_frame = frame
                     last_pending_sec = cur_sec
-                    # Force-sample animated or subtly changing PPT slides after 2s, but skip true full-screen natural video playback
-                    if cur_sec - pending_change_sec >= 2.0:
+                    # 持续运动期间放宽至 4s 低频兜底抓拍（防漏带角落小动图的静态页），并标为 is_settled=False
+                    if cur_sec - pending_change_sec >= 4.0:
                         ent_now = compute_color_entropy(frame)
                         skip_natural_video = False
                         if ent_now >= 6.4:
@@ -724,6 +738,7 @@ def extract_slides_stage(
                             skip_natural_video = bg_now < 0.28
                         if not skip_natural_video:
                             should_submit_ocr = True
+                            submit_is_settled = False
                             pending_change_sec = cur_sec
                 else:
                     if dynamic_motion_start is not None and last_motion_sec is not None:
@@ -883,7 +898,7 @@ def extract_slides_stage(
                         continue
 
                 fut: Future[str] = ocr_pool.submit(_run_ocr_task, clean_frame, cfg.hardware.prefer_gpu)
-                pending_futures.append([obs_start, obs_end, clean_frame, fut, None, raw_taskbar])
+                pending_futures.append([obs_start, obs_end, clean_frame, fut, None, raw_taskbar, submit_is_settled])
                 last_submitted_thumb = gray_small
                 last_submitted_dhash = cur_dhash
                 last_submitted_grid_bgr = cv2.resize(frame, (480, 272), interpolation=cv2.INTER_AREA)
@@ -940,6 +955,20 @@ def extract_slides_stage(
 
     transitions_pruned = dedup.prune_transient_slides(min_duration_sec=1.2)
     progressive_merged = dedup.merge_adjacent_progressive_slides()
+    # 先用真实视频运动校验确认视频播放区间，再精准反杀严格落在区间内的短命碎字幕假 PPT（保护宿主 PPT 页）。
+    candidate_spans = _merge_video_spans(
+        detected_video_spans, slides=None, duration_sec=duration_sec, tight_gap_sec=12.0
+    )
+    confirmed_video_spans = [
+        sp
+        for sp in candidate_spans
+        if (sp["end_sec"] - sp["start_sec"]) >= 6.0
+        and _is_real_video_motion(video_path, float(sp["start_sec"]), float(sp["end_sec"]))
+    ]
+    video_frags_pruned = (
+        dedup.prune_video_fragment_slides(confirmed_video_spans) if confirmed_video_spans else 0
+    )
+    non_ppt_filtered += video_frags_pruned
     for sp in detected_video_spans:
         if not sp.get("after_slide_id"):
             st = float(sp["start_sec"])
@@ -975,7 +1004,10 @@ def extract_slides_stage(
                 "phash": s.phash,
                 "ocr_text": s.ocr_text,
                 "segments": [asdict(seg) for seg in s.segments],
-                "steps": list(s.steps),
+                "steps": [
+                    {k: v for k, v in st.items() if not k.startswith("_") and k != "sha1"}
+                    for st in s.steps
+                ],
             }
             for s in dedup.slides
         ],

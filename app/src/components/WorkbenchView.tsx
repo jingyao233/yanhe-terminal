@@ -297,6 +297,10 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     return maxSec;
   }, [sessionDetail]);
 
+  const handleClaimScrollOwner = (source: "slides" | "editor" | "transcript") => {
+    scrollOwnerRef.current = { source, until: Date.now() + 540 };
+  };
+
   const handlePanelScrollSync = (
     source: "slides" | "editor" | "transcript",
     timeSec: number,
@@ -309,7 +313,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
     if (owner && owner.source !== source && now < owner.until) {
       return;
     }
-    scrollOwnerRef.current = { source, until: now + 1400 };
+    scrollOwnerRef.current = { source, until: now + 540 };
     scrollSeqRef.current += 1;
     setScrollSyncTarget({
       source,
@@ -497,6 +501,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           scrollSyncTarget={scrollSyncTarget}
           totalDurationSec={totalDurationSec}
           onPanelScrollSync={handlePanelScrollSync}
+          onClaimScrollOwner={handleClaimScrollOwner}
           onSelectSlide={onJumpToSlide}
           onReorderSlides={onReorderSlides}
           onDeleteSlide={onDeleteSlide}
@@ -541,6 +546,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           scrollSyncTarget={scrollSyncTarget}
           totalDurationSec={totalDurationSec}
           onPanelScrollSync={handlePanelScrollSync}
+          onClaimScrollOwner={handleClaimScrollOwner}
           seekTo={onJumpToTime}
           seekToSlide={onJumpToSlide}
           onSaveNotes={onSaveNotes}
@@ -563,6 +569,7 @@ export const WorkbenchView: React.FC<WorkbenchViewProps> = ({
           scrollSyncTarget={scrollSyncTarget}
           totalDurationSec={totalDurationSec}
           onPanelScrollSync={handlePanelScrollSync}
+          onClaimScrollOwner={handleClaimScrollOwner}
           seekTo={onJumpToTime}
           onReproofTranscript={onReproofTranscript}
           onExportSrt={() => onExport("srt")}

@@ -116,9 +116,9 @@ def test_past_paper_merge_blueprint_and_sm2_mistake_sync(tmp_path: Path) -> None
     assert mistakes[0]["wrong_count"] == 2
     assert mistakes[0]["root_cause"] == "概念不清"
 
-    # Two consecutive mastered -> mastered
+    # Single mastered click -> immediately mastered (interval capped near exam date)
     s1 = compute_sm2_exam_schedule(None, "mastered", days_until_exam=3)
-    assert s1["mastery"] == "fuzzy"
+    assert s1["mastery"] == "mastered"
     assert s1["interval_days"] == 1  # capped near exam date
     s2 = compute_sm2_exam_schedule(s1, "mastered", days_until_exam=3)
     assert s2["mastery"] == "mastered"

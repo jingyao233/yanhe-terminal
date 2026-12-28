@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, dialog, shell, net } from "electron";
+import { app, BrowserWindow, ipcMain, dialog, shell, net, screen } from "electron";
 import { autoUpdater } from "electron-updater";
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
@@ -192,12 +192,39 @@ ipcMain.handle("window:maximize", () => {
   else mainWindow.maximize();
 });
 ipcMain.handle("window:close", () => mainWindow?.close());
-ipcMain.handle("dialog:pick-file", async (_e, filters) => {
-  if (!mainWindow) return null;
+function refreshCursorAfterDialog(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.focus();
+  mainWindow.webContents.focus();
+  try {
+    const pt = screen.getCursorScreenPoint();
+    const bounds = mainWindow.getBounds();
+    const x = Math.max(2, Math.min(bounds.width - 3, Math.round(pt.x - bounds.x)));
+    const y = Math.max(2, Math.min(bounds.height - 3, Math.round(pt.y - bounds.y)));
+    const nudge = () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      // Move by 1px and back so Windows Chromium does not deduplicate the WM_SETCURSOR update as a no-op.
+      mainWindow.webContents.sendInputEvent({ type: "mouseMove", x: x + 1, y });
+      mainWindow.webContents.sendInputEvent({ type: "mouseMove", x, y });
+    };
+    setTimeout(nudge, 30);
+    setTimeout(nudge, 120);
+  } catch {
+    // ignore cursor refresh helper errors
+  }
+}
+
+ipcMain.handle("dialog:pick-file", async (_e, filters, multi = false) => {
+  if (!mainWindow) return multi ? [] : null;
+  const props: Array<"openFile" | "multiSelections"> = multi
+    ? ["openFile", "multiSelections"]
+    : ["openFile"];
   const res = await dialog.showOpenDialog(mainWindow, {
-    properties: ["openFile"],
+    properties: props,
     filters: filters ?? [{ name: "Media / JSON", extensions: ["mp4", "mkv", "json"] }],
   });
+  refreshCursorAfterDialog();
+  if (multi) return res.canceled ? [] : res.filePaths;
   return res.canceled ? null : res.filePaths[0];
 });
 ipcMain.handle("dialog:pick-directory", async () => {
@@ -205,6 +232,7 @@ ipcMain.handle("dialog:pick-directory", async () => {
   const res = await dialog.showOpenDialog(mainWindow, {
     properties: ["openDirectory", "createDirectory"],
   });
+  refreshCursorAfterDialog();
   return res.canceled ? null : res.filePaths[0];
 });
 ipcMain.handle("shell:open-path", async (_e, targetPath: string) => {
@@ -712,6 +740,7 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
           has_update: false,
           update_kind: "none",
           release_notes: notes,
+          current_release_notes: notes,
           message: `当前已是最新版本 (v${localVersion})`,
         };
       }
@@ -724,7 +753,10 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
       ) {
         const rawZipUrl = `https://github.com/${owner}/${repoName}/releases/download/v${remoteVer}/${manifest.file}`;
         const sizeMb = Number(((manifest.size || 0) / (1024 * 1024)).toFixed(2));
-        const fetchedNotes = await fetchLatestReleaseNotes(owner, repoName, remoteVer, fastPrefix ?? mirrorPrefix);
+        const [fetchedNotes, currentNotes] = await Promise.all([
+          fetchLatestReleaseNotes(owner, repoName, remoteVer, fastPrefix ?? mirrorPrefix),
+          fetchLatestReleaseNotes(owner, repoName, localVersion, fastPrefix ?? mirrorPrefix),
+        ]);
         pendingUiBundle = {
           version: remoteVer,
           base_hash: String(manifest.base_hash),
@@ -741,6 +773,7 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
           bundle_size_mb: sizeMb,
           release_notes:
             fetchedNotes || `轻量界面极速更新（约 ${sizeMb} MB，底层引擎无变动，无需重下完整安装包）`,
+          current_release_notes: currentNotes,
           message: `发现轻量界面更新 v${remoteVer}（约 ${sizeMb} MB，秒级安装）`,
         };
       }
@@ -778,12 +811,15 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
         size: yml.size,
       };
     }
-    const fetchedNotes = await fetchLatestReleaseNotes(
-      owner,
-      repoName,
-      remoteVer,
-      ymlRaced.prefix ?? mirrorPrefix
-    );
+    const [fetchedNotes, currentNotes] = hasUpdate
+      ? await Promise.all([
+          fetchLatestReleaseNotes(owner, repoName, remoteVer, ymlRaced.prefix ?? mirrorPrefix),
+          fetchLatestReleaseNotes(owner, repoName, localVersion, ymlRaced.prefix ?? mirrorPrefix),
+        ])
+      : [
+          await fetchLatestReleaseNotes(owner, repoName, remoteVer, ymlRaced.prefix ?? mirrorPrefix),
+          "",
+        ];
     return {
       ok: true,
       local_version: localVersion,
@@ -792,6 +828,7 @@ ipcMain.handle("app:check-packaged-update", async (_e, repo?: string, mirrorPref
       update_kind: hasUpdate ? "full_installer" : "none",
       release_notes:
         fetchedNotes || (hasUpdate ? "GitHub Releases 完整安装包更新（支持多段并发高速下载）" : ""),
+      current_release_notes: hasUpdate ? currentNotes : fetchedNotes,
       message: hasUpdate
         ? `发现完整安装包新版本 v${remoteVer}（含底层引擎更新）`
         : `当前已是最新版本 (v${localVersion})`,

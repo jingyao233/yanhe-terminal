@@ -1,6 +1,7 @@
 import React, { useState } from "react";
-import { Copy, Download, RefreshCw, RotateCw, Star } from "lucide-react";
+import { ChevronDown, ChevronRight, Copy, Download, RefreshCw, RotateCw, Star } from "lucide-react";
 import { RhinePanelFrame } from "../RhineDecorations";
+import { ReleaseNotesMarkdown } from "./ReleaseNotesMarkdown";
 import type { AppUpdateState } from "../../store/useStudioStore";
 
 const GITHUB_REPO_URL = "https://github.com/jingyao233/yanhe-terminal";
@@ -40,6 +41,10 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
   onRestartAppUpdate,
 }) => {
   const [promoCopied, setPromoCopied] = useState(false);
+  const [currentNotesOpen, setCurrentNotesOpen] = useState(false);
+
+  const currentNotesText =
+    appUpdate.currentReleaseNotes || (!appUpdate.hasUpdate ? appUpdate.releaseNotes : "");
 
   const openExternalLink = (url: string) => {
     const api = window.yanheDesktop?.openExternal;
@@ -178,16 +183,40 @@ export const SettingsUpdateTab: React.FC<SettingsUpdateTabProps> = ({
             />
           </div>
         )}
-        {appUpdate.releaseNotes && (
+        {appUpdate.hasUpdate && appUpdate.releaseNotes && (
           <div className="mt-2.5 border-t border-[var(--rl-line)] pt-2.5">
             <div className="mb-1.5 font-mono-tech text-[10px] font-bold tracking-wider text-[var(--rl-accent)]">
-              {appUpdate.hasUpdate
-                ? `NOTES // v${appUpdate.remoteVersion} 更新说明`
-                : `NOTES // 当前版本 v${appUpdate.localVersion} 更新说明`}
+              NOTES // 新版本 v{appUpdate.remoteVersion} 更新说明
             </div>
-            <div className="max-h-64 overflow-y-auto whitespace-pre-wrap border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2.5 text-[11px] leading-relaxed text-[var(--rl-ink-2)]">
-              {appUpdate.releaseNotes}
+            <div className="max-h-64 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2.5">
+              <ReleaseNotesMarkdown content={appUpdate.releaseNotes} />
             </div>
+          </div>
+        )}
+        {currentNotesText && (
+          <div className="mt-2.5 border-t border-[var(--rl-line)] pt-2.5">
+            <button
+              type="button"
+              onClick={() => setCurrentNotesOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left font-mono-tech text-[10px] font-bold tracking-wider text-[var(--rl-muted)] transition-colors hover:text-[var(--rl-accent)]"
+            >
+              <span className="flex items-center gap-1">
+                {currentNotesOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5" />
+                )}
+                NOTES // 当前版本 v{appUpdate.localVersion} 更新说明
+              </span>
+              <span className="font-normal opacity-80">
+                {currentNotesOpen ? "点击收起" : "默认折叠 · 点击展开"}
+              </span>
+            </button>
+            {currentNotesOpen && (
+              <div className="mt-1.5 max-h-64 overflow-y-auto border border-[var(--rl-line)] bg-[var(--rl-surface)]/70 p-2.5">
+                <ReleaseNotesMarkdown content={currentNotesText} />
+              </div>
+            )}
           </div>
         )}
       </div>
